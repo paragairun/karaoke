@@ -1266,9 +1266,19 @@ const Sing = () => {
               {scoreBreakdown}
               {guestNameInput}
               {scoreSaveStatus === 'idle' && (
-                <div className="mb-4">
+                <div className="flex gap-3 justify-center mb-4">
                   <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">
                     Submit Score
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={handleRestart}>
+                    <RotateCcw className="w-4 h-4 mr-1" /> Again
+                  </Button>
+                </div>
+              )}
+              {scoreSaveStatus !== 'idle' && (
+                <div className="flex justify-center mb-4">
+                  <Button variant="outline" size="sm" onClick={handleRestart}>
+                    <RotateCcw className="w-4 h-4 mr-1" /> Again
                   </Button>
                 </div>
               )}
@@ -1282,9 +1292,6 @@ const Sing = () => {
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => navigate('/leaderboard')}>
                   <Trophy className="w-4 h-4 mr-1" /> Scores
-                </Button>
-                <Button size="sm" className="gradient-primary text-primary-foreground" onClick={handleRestart}>
-                  <RotateCcw className="w-4 h-4 mr-1" /> Again
                 </Button>
               </div>
             </div>
