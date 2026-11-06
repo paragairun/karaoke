@@ -1256,9 +1256,6 @@ const Sing = () => {
                   <RotateCcw className="w-4 h-4 mr-1" /> Again
                 </Button>
               </div>
-              <Button variant="ghost" size="sm" className="mt-3" onClick={handleNextClick}>
-                {partyContext ? 'Back to stage' : 'Done'}
-              </Button>
             </div>
           </DialogPrimitive.Content>
         </DialogPortal>
