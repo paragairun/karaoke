@@ -40,7 +40,15 @@
 //   - playedSeconds sent with the score is real forward playback time, not
 //     the playback position (seeking ahead no longer passes the server's
 //     minimum-session check).
-// v16 — CURRENT: mic-before-audio + vocals mute race fix.
+// v17 — CURRENT: scoring overlays → floating dialogs.
+//   All three scoring overlays (results, exit-confirm, pause-checkpoint) were
+//   full-screen (fixed inset-0). Now each is a floating Dialog with:
+//   - Back arrow top-left (context-appropriate: Done/Back-to-stage, Keep
+//     Singing, Continue)
+//   - X close top-right
+//   - max-w-md, rounded-2xl, max-h-90dvh with overflow-y-auto (Rule 4)
+//   Single DialogPrimitive.Content template reused across all three (Rule 2).
+// v16 — mic-before-audio + vocals mute race fix.
 //   FIXED:
 //   - togglePlay() now awaits warmMicPermission() BEFORE audio.play(). This
 //     calls getUserMedia and caches the stream before audio starts. On Android
@@ -70,6 +78,8 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw } from "lucide-react";
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
@@ -1198,86 +1208,144 @@ const Sing = () => {
         })}
       />
 
-      {/* ── End-of-song results overlay ── */}
-      {showResults && (
-        <div className="fixed inset-0 z-50 bg-background/95 flex items-center justify-center p-4 animate-fade-in">
-          <button onClick={() => setShowResults(false)} aria-label="Close" className="absolute top-4 right-4 p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors">
-            <X className="w-6 h-6" />
-          </button>
-          <div className="text-center max-w-md w-full">
-            {scoreBreakdown}
-            {guestNameInput}
-            {scoreSaveStatus === 'idle' && (
-              <div className="mb-4">
-                <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">
-                  Submit Score
+      {/* ── End-of-song results dialog ── */}
+      <Dialog open={showResults} onOpenChange={setShowResults}>
+        <DialogPortal>
+          <DialogOverlay />
+          <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-background shadow-xl max-h-[90dvh] overflow-y-auto data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
+            {/* Dialog header row: back (left) + title (center) + close (right) */}
+            <div className="flex items-center justify-between px-4 pt-4 pb-2">
+              <button
+                onClick={handleNextClick}
+                aria-label="Back"
+                className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <span className="text-sm font-semibold text-muted-foreground tracking-wide uppercase">Your Score</span>
+              <button
+                onClick={() => setShowResults(false)}
+                aria-label="Close"
+                className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="text-center px-6 pb-6">
+              {scoreBreakdown}
+              {guestNameInput}
+              {scoreSaveStatus === 'idle' && (
+                <div className="mb-4">
+                  <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">
+                    Submit Score
+                  </Button>
+                </div>
+              )}
+              <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
+              <div className="flex flex-wrap gap-3 justify-center mt-4">
+                <Button variant="outline" size="sm" onClick={() => navigate('/')}>
+                  <Home className="w-4 h-4 mr-1" /> Home
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleShareScore}>
+                  <Share2 className="w-4 h-4 mr-1" /> Share
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => navigate('/leaderboard')}>
+                  <Trophy className="w-4 h-4 mr-1" /> Scores
+                </Button>
+                <Button size="sm" className="gradient-primary text-primary-foreground" onClick={handleRestart}>
+                  <RotateCcw className="w-4 h-4 mr-1" /> Again
                 </Button>
               </div>
-            )}
-            <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
-            <div className="flex flex-wrap gap-3 justify-center mt-4">
-              <Button variant="outline" size="sm" onClick={() => navigate('/')}>
-                <Home className="w-4 h-4 mr-1" /> Home
-              </Button>
-              <Button variant="outline" size="sm" onClick={handleShareScore}>
-                <Share2 className="w-4 h-4 mr-1" /> Share
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => navigate('/leaderboard')}>
-                <Trophy className="w-4 h-4 mr-1" /> Scores
-              </Button>
-              <Button size="sm" className="gradient-primary text-primary-foreground" onClick={handleRestart}>
-                <RotateCcw className="w-4 h-4 mr-1" /> Again
+              <Button variant="ghost" size="sm" className="mt-3" onClick={handleNextClick}>
+                {partyContext ? 'Back to stage' : 'Done'}
               </Button>
             </div>
-            <Button variant="ghost" size="sm" className="mt-3" onClick={handleNextClick}>
-              {partyContext ? 'Back to stage' : 'Done'}
-            </Button>
-          </div>
-        </div>
-      )}
+          </DialogPrimitive.Content>
+        </DialogPortal>
+      </Dialog>
 
-      {/* ── Exit-confirm overlay ── */}
-      {showExitConfirm && (
-        <div className="fixed inset-0 z-50 bg-background/95 flex items-center justify-center p-4 animate-fade-in">
-          <div className="text-center max-w-md w-full">
-            <p className="text-lg text-muted-foreground mb-4">Here's how you're doing so far</p>
-            {scoreBreakdown}
-            {guestNameInput}
-            {scoreSaveStatus === 'idle' && (
-              <div className="mb-4">
-                <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">Submit Score</Button>
-              </div>
-            )}
-            <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
-            <div className="flex gap-4 justify-center mt-4">
-              <Button variant="outline" size="lg" onClick={handleKeepSinging}>Keep Singing</Button>
-              <Button size="lg" variant="destructive" onClick={handleLeaveWithScoreCheck}>Leave</Button>
+      {/* ── Exit-confirm dialog ── */}
+      <Dialog open={showExitConfirm} onOpenChange={setShowExitConfirm}>
+        <DialogPortal>
+          <DialogOverlay />
+          <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-background shadow-xl max-h-[90dvh] overflow-y-auto data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
+            <div className="flex items-center justify-between px-4 pt-4 pb-2">
+              <button
+                onClick={handleKeepSinging}
+                aria-label="Keep singing"
+                className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <span className="text-sm font-semibold text-muted-foreground tracking-wide uppercase">How you're doing</span>
+              <button
+                onClick={() => setShowExitConfirm(false)}
+                aria-label="Close"
+                className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          </div>
-        </div>
-      )}
+            <div className="text-center px-6 pb-6">
+              <p className="text-sm text-muted-foreground mb-4">Here's how you're doing so far</p>
+              {scoreBreakdown}
+              {guestNameInput}
+              {scoreSaveStatus === 'idle' && (
+                <div className="mb-4">
+                  <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">Submit Score</Button>
+                </div>
+              )}
+              <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
+              <div className="flex gap-4 justify-center mt-4">
+                <Button variant="outline" size="lg" onClick={handleKeepSinging}>Keep Singing</Button>
+                <Button size="lg" variant="destructive" onClick={handleLeaveWithScoreCheck}>Leave</Button>
+              </div>
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPortal>
+      </Dialog>
 
-      {/* ── Pause checkpoint overlay ── */}
-      {showPauseCheckpoint && (
-        <div className="fixed inset-0 z-50 bg-background/95 flex items-center justify-center p-4 animate-fade-in">
-          <div className="text-center max-w-md w-full">
-            <p className="text-lg font-semibold mb-4">{checkpointMessage}</p>
-            {scoreBreakdown}
-            {guestNameInput}
-            {scoreSaveStatus === 'idle' && (
-              <div className="mb-4">
-                <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">Submit Score</Button>
-              </div>
-            )}
-            <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
-            <div className="flex gap-4 justify-center mt-4">
-              <Button size="lg" className="gradient-primary text-primary-foreground" onClick={togglePlay}>
-                <Play className="w-5 h-5 mr-2" /> Continue
-              </Button>
+      {/* ── Pause checkpoint dialog ── */}
+      <Dialog open={showPauseCheckpoint} onOpenChange={setShowPauseCheckpoint}>
+        <DialogPortal>
+          <DialogOverlay />
+          <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-background shadow-xl max-h-[90dvh] overflow-y-auto data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
+            <div className="flex items-center justify-between px-4 pt-4 pb-2">
+              <button
+                onClick={togglePlay}
+                aria-label="Continue singing"
+                className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <span className="text-sm font-semibold text-muted-foreground tracking-wide uppercase">Checkpoint</span>
+              <button
+                onClick={() => setShowPauseCheckpoint(false)}
+                aria-label="Close"
+                className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          </div>
-        </div>
-      )}
+            <div className="text-center px-6 pb-6">
+              <p className="text-sm font-semibold mb-4">{checkpointMessage}</p>
+              {scoreBreakdown}
+              {guestNameInput}
+              {scoreSaveStatus === 'idle' && (
+                <div className="mb-4">
+                  <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">Submit Score</Button>
+                </div>
+              )}
+              <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
+              <div className="flex gap-4 justify-center mt-4">
+                <Button size="lg" className="gradient-primary text-primary-foreground" onClick={togglePlay}>
+                  <Play className="w-5 h-5 mr-2" /> Continue
+                </Button>
+              </div>
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPortal>
+      </Dialog>
 
       {/* ── Lyrics ── */}
       <div className="flex-1 flex flex-col items-center justify-center px-4 py-6 overflow-hidden min-h-0">
