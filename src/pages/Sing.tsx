@@ -1298,7 +1298,6 @@ const Sing = () => {
               <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
               <div className="flex gap-4 justify-center mt-4">
                 <Button variant="outline" size="lg" onClick={handleKeepSinging}>Keep Singing</Button>
-                <Button size="lg" variant="destructive" onClick={handleLeaveWithScoreCheck}>Leave</Button>
               </div>
             </div>
           </DialogPrimitive.Content>
