@@ -19,6 +19,7 @@ import { Link } from 'react-router-dom';
 import { useTheme } from '@/hooks/useTheme';
 import { supabase } from '@/integrations/supabase/client';
 import { ArrowLeft, Sun, Moon, Trophy, Music, MapPin } from 'lucide-react';
+import { RATING_TEXT_CLASS } from '@/lib/ratingColors';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -39,18 +40,6 @@ interface TopScore {
   display_name: string | null;
   city: string | null;
 }
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-const RATING_COLOR: Record<string, string> = {
-  L: 'text-yellow-500',
-  S: 'text-score-perfect',
-  A: 'text-score-great',
-  B: 'text-score-good',
-  C: 'text-score-ok',
-  D: 'text-score-ok',
-  F: 'text-score-miss',
-};
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
@@ -228,7 +217,7 @@ export default function Leaderboard() {
                       <div className="flex flex-col items-end gap-0.5 shrink-0">
                         <p className="text-xl font-bold text-primary leading-none">{s.score.toLocaleString()}</p>
                         <div className="flex items-center gap-1.5 leading-none">
-                          <span className={`text-[10px] font-semibold ${RATING_COLOR[s.rating] || 'text-foreground'}`}>{s.rating}</span>
+                          <span className={`text-[10px] font-semibold ${RATING_TEXT_CLASS[s.rating] || 'text-foreground'}`}>{s.rating}</span>
                           <span className="text-[10px] text-muted-foreground/50">#{i + 1}</span>
                         </div>
                       </div>

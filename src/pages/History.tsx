@@ -27,6 +27,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Music, Calendar, Clock, Trash2, TrendingUp, ArrowLeft, Mic, Sun, Moon, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useTheme } from '@/hooks/useTheme';
+import { RATING_BADGE_CLASSES } from '@/lib/ratingColors';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -42,18 +43,6 @@ interface ScoreEntry {
   duration_seconds: number | null;
   created_at: string;
 }
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-const RATING_COLORS: Record<string, string> = {
-  L: 'text-score-perfect bg-score-perfect/20',
-  S: 'text-score-perfect bg-score-perfect/20',
-  A: 'text-score-great bg-score-great/20',
-  B: 'text-score-good bg-score-good/20',
-  C: 'text-score-ok bg-score-ok/20',
-  D: 'text-score-ok bg-score-ok/20',
-  F: 'text-score-miss bg-score-miss/20',
-};
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -202,7 +191,7 @@ export default function History() {
                   </div>
 
                   <div className="text-right shrink-0">
-                    <span className={`inline-block px-2.5 py-0.5 rounded-full text-sm font-bold ${RATING_COLORS[entry.rating] || 'text-foreground bg-muted'}`}>
+                    <span className={`inline-block px-2.5 py-0.5 rounded-full text-sm font-bold ${RATING_BADGE_CLASSES[entry.rating] || 'text-foreground bg-muted'}`}>
                       {entry.rating}
                     </span>
                     <p className="text-xs text-muted-foreground mt-1">{entry.score}</p>

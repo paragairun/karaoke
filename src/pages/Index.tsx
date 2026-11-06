@@ -19,8 +19,12 @@
 //   how that pick ended (separated / failed / left while waiting / played).
 // v5 — "How it works" + feedback section added below the mode grid.
 //   AndroidManifest.xml duplicate INTERNET permission removed.
-// v6 — CURRENT: Removed h-[100dvh] overflow-hidden fixed layout. Page now
-//   scrolls freely (min-h-screen). "How it works" and feedback visible on mobile.
+// v6 — CURRENT:
+//   - YouTube (tier2 fallback) removed — only JioSaavn and Gaana are used.
+//   - SOURCE_BADGE and Track.source updated: 'youtube' entry removed.
+//   - MIN_RESULTS_BEFORE_YOUTUBE constant and its fallback block removed.
+//   - Rule 4 fix: root div changed from h-[100dvh]+overflow-hidden to
+//     min-h-[100dvh]; inner sections control their own overflow.
 // =============================================================================
 
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -55,9 +59,8 @@ const CONTAINER = "mx-auto w-full max-w-[72rem] 2xl:max-w-[96rem] px-4 sm:px-6";
 // Where each search result comes from. Class names are written out in full
 // (Tailwind only generates classes it can see in the source).
 const SOURCE_BADGE: Record<string, { label: string; className: string }> = {
-  saavn:   { label: "JioSaavn", className: "border-teal-500/40 text-teal-600 dark:text-teal-400" },
-  gaana:   { label: "Gaana",    className: "border-red-500/40 text-red-600 dark:text-red-400" },
-  youtube: { label: "YouTube",  className: "border-zinc-500/40 text-zinc-600 dark:text-zinc-400" },
+  saavn: { label: "JioSaavn", className: "border-teal-500/40 text-teal-600 dark:text-teal-400" },
+  gaana: { label: "Gaana",    className: "border-red-500/40 text-red-600 dark:text-red-400" },
 };
 
 // One search result as a single button (keyboard / TV-remote friendly).
@@ -119,7 +122,7 @@ interface Track {
   artist: string;
   thumbnail: string;
   duration: string;
-  source: "saavn" | "gaana" | "youtube";
+  source: "saavn" | "gaana";
   audioUrl: string;
   album?: string;
   language?: string;
@@ -160,7 +163,6 @@ const Index = () => {
   const [visibleCount, setVisibleCount] = useState(RESULTS_PAGE);
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [trendingSongs, setTrendingSongs] = useState<string[]>([]);
   const [isLoadingTrending, setIsLoadingTrending] = useState(true);
@@ -241,15 +243,12 @@ const Index = () => {
     if (!trimmed) return;
     lastSearchRef.current = trimmed;
     setIsLoading(true);
-    setIsLoadingMore(false);
     setHasSearched(true);
     setTracks([]);
     setVisibleCount(RESULTS_PAGE);
     setExpandedRows(new Set());
 
     const seenIds = new Set<string>();
-    let jioSaavnCount = 0;
-    let gaanaCount = 0;
     let firstResultShown = false;
 
     // Appends new results to whatever's already on screen — never replaces
@@ -281,7 +280,6 @@ const Index = () => {
           .then(({ data, error }) => {
             if (error) { console.warn('[Index] JioSaavn search failed (non-fatal):', error); return; }
             const tracks: Track[] = data?.tracks ?? [];
-            jioSaavnCount = tracks.length;
             appendTracks(tracks);
           })
           .catch(err => console.warn('[Index] JioSaavn search failed (non-fatal):', err)),
@@ -290,40 +288,17 @@ const Index = () => {
           .then(({ data, error }) => {
             if (error) { console.warn('[Index] Gaana search failed (non-fatal):', error); return; }
             const tracks: Track[] = data?.tracks ?? [];
-            gaanaCount = tracks.length;
             appendTracks(tracks);
           })
           .catch(err => console.warn('[Index] Gaana search failed (non-fatal):', err)),
       ]);
 
       setIsLoading(false); // covers the case where neither source returned anything
-
-      // Same "fewer than 5 combined results" threshold used server-side
-      // for the legacy path — tested in search-fallback-threshold.test.ts.
-      // Duplicated here (not imported) since client and edge function are
-      // different runtimes; kept in sync manually.
-      const MIN_RESULTS_BEFORE_YOUTUBE = 5;
-      if (jioSaavnCount + gaanaCount < MIN_RESULTS_BEFORE_YOUTUBE) {
-        setIsLoadingMore(true);
-        try {
-          const { data, error } = await supabase.functions.invoke('search-music', {
-            body: { query: trimmed, tier: 'tier2' },
-          });
-          if (!error && data?.tracks?.length) {
-            appendTracks(data.tracks);
-          }
-        } catch (err) {
-          console.warn('[Index] Tier 2 (YouTube) search failed (non-fatal):', err);
-        } finally {
-          setIsLoadingMore(false);
-        }
-      }
     } catch (err) {
       console.error('[Index] Search failed:', err);
       toast({ title: 'Search failed', description: 'Please try again', variant: 'destructive' });
       setTracks([]);
       setIsLoading(false);
-      setIsLoadingMore(false);
     }
   }, [toast]);
 
@@ -395,7 +370,7 @@ const Index = () => {
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-[100dvh] bg-background flex flex-col">
 
       {/* Leave confirmation while separation is in progress */}
       <AlertDialog open={showLeaveConfirm} onOpenChange={setShowLeaveConfirm}>
@@ -567,7 +542,7 @@ const Index = () => {
 
       {/* ── How it works + Feedback (shown when no search results) ── */}
       {!hasSearched && (
-        <div>
+        <div className="flex-1 overflow-y-auto">
           <div className={`${CONTAINER} py-6 space-y-10`}>
 
             {/* How it works */}
@@ -628,7 +603,7 @@ const Index = () => {
 
       {/* ── Results ── */}
       {hasSearched && (
-      <div>
+      <div className="flex-1 overflow-y-auto">
         <div className={`${CONTAINER} py-3`}>
           {isLoading ? (
             <div className="py-10 text-center">
@@ -688,12 +663,6 @@ const Index = () => {
                     onClick={() => setVisibleCount(n => n + RESULTS_PAGE)}>
                     Show more ({tracks.length - visibleCount} more)
                   </Button>
-                </div>
-              )}
-              {isLoadingMore && (
-                <div className="py-4 text-center">
-                  <Loader2 className="w-4 h-4 animate-spin text-muted-foreground mx-auto mb-1" />
-                  <p className="text-xs text-muted-foreground">Looking for more...</p>
                 </div>
               )}
             </>
