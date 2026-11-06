@@ -95,7 +95,7 @@ import { useVocalSeparation, getInFlightSeparationStart, getModalWarmState, wait
 import { estimateSeparationSeconds } from "@/lib/separationEstimate";
 import { fetchLyricsCached, refreshLyrics, parseDurationToSeconds, type LyricsResult } from "@/lib/lyricsClient";
 import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from "@/lib/lyricsAlign";
-import { analyzeVocalActivity, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
+import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setAudioSessionType, warmMicPermission } from "@/lib/audioPermissions";
@@ -270,6 +270,9 @@ const Sing = () => {
   } | null>(null);
   const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
   const [vocalsEnabled, setVocalsEnabled] = useState(true);
+  // Blob URL derived from a single fetch of the vocals stem — drives both the
+  // guide Audio element and vocal-activity analysis (Rule 2: one network request).
+  const [vocalsBlobUrl, setVocalsBlobUrl] = useState<string | null>(null);
   const [separationStartedAt, setSeparationStartedAt] = useState<number | null>(null);
   // Was the Modal container cold when this separation ran? Drives the extra
   // cold-start time in the wait-screen estimate (see separationEstimate.ts).
@@ -537,18 +540,36 @@ const Sing = () => {
   }, [track?.audioUrl]);
 
   // ── Vocal activity analysis for lyric highlight timing ─────────────────────
-  // Caching of stems now happens server-side inside the separate-vocals edge
-  // function (uploaded to Supabase Storage — a global cache shared by every
-  // user, not per-browser IndexedDB). This client no longer fetches or saves
-  // stem blobs at all — it only needs the vocals URL to time lyric highlights,
-  // whether that URL came from a fresh Modal separation or a Storage cache hit.
+  // Fetch the vocals stem ONCE. The ArrayBuffer drives:
+  //   1. vocalsBlobUrl state → guide Audio element (what the user hears)
+  //   2. analyzeVocalActivityFromBuffer → lyric-highlight timing
+  // Rule 2: one network request for one resource, not two separate fetches.
+  // The scoring-reference element in useVocalsComparison streams the HTTPS URL
+  // separately — createMediaElementSource requires a live HTMLAudioElement,
+  // not a blob, so that second request is architecturally unavoidable.
   useEffect(() => {
     const vocalsUrl = separatedAudio?.vocalsUrl;
     if (!vocalsUrl || vocalAnalysisTriggeredRef.current === vocalsUrl) return;
     vocalAnalysisTriggeredRef.current = vocalsUrl;
-    analyzeVocalActivity(vocalsUrl)
-      .then(intervals => { if (intervals?.length) setVocalIntervals(intervals); })
-      .catch(() => { /* non-fatal — lyric timing falls back to LRC timestamps */ });
+    setVocalsBlobUrl(null); // clear previous song's blob URL
+
+    let blobUrl: string | null = null;
+    let alive = true;
+    fetch(vocalsUrl)
+      .then(r => { if (!r.ok) throw new Error(`${r.status}`); return r.arrayBuffer(); })
+      .then(buf => {
+        if (!alive) return null;
+        blobUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/flac' }));
+        setVocalsBlobUrl(blobUrl);
+        return analyzeVocalActivityFromBuffer(buf);
+      })
+      .then(intervals => { if (alive && intervals?.length) setVocalIntervals(intervals); })
+      .catch(() => { /* non-fatal — guide falls back to HTTPS URL, timing falls back to LRC */ });
+    return () => {
+      alive = false;
+      if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+      setVocalsBlobUrl(null);
+    };
   }, [separatedAudio?.vocalsUrl]);
   useEffect(() => {
     if (!track?.audioUrl) return;
@@ -682,26 +703,31 @@ const Sing = () => {
   const vocalsShouldBeSilent = !vocalsEnabled || vocalsVolume === 0;
 
   // ── Audible guide vocals element ────────────────────────────────────────────
+  // Recreated when the blob URL is ready (preferred — avoids a second network
+  // request for the same file) OR immediately with the HTTPS URL as a fallback
+  // while the fetch is still in flight.
+  // Dep is [vocalsBlobUrl, separatedAudio?.vocalsUrl]: the HTTPS URL dep keeps
+  // the element alive even before the blob arrives; the blob URL dep recreates
+  // it once the fetch completes so we switch to the local copy.
   useEffect(() => {
-    if (!separatedAudio?.vocalsUrl) {
+    const src = vocalsBlobUrl ?? separatedAudio?.vocalsUrl ?? null;
+    if (!src) {
       if (vocalsAudioRef.current) { vocalsAudioRef.current.pause(); vocalsAudioRef.current.src = ''; vocalsAudioRef.current = null; }
       return;
     }
     const audio = new Audio();
-    audio.crossOrigin = 'anonymous';
-    audio.src = separatedAudio.vocalsUrl;
+    // crossOrigin only needed for HTTPS URLs; blob URLs are same-origin.
+    if (!src.startsWith('blob:')) audio.crossOrigin = 'anonymous';
+    audio.src = src;
     audio.preload = 'auto';
-    // Never set .muted = true on a guide vocals element — once a sibling
-    // element on the same URL has gone through createMediaElementSource(),
-    // browsers are inconsistent about whether .muted is honoured or the
-    // shared media resource takes precedence. Use volume=0 for silence only
-    // (same fix as the reference audio in useVocalsComparison, see its
-    // changelog point 5).
+    // Never set .muted = true — unreliable once a sibling element on the same
+    // URL has gone through createMediaElementSource(). Use volume=0 for silence
+    // (same fix as the reference audio in useVocalsComparison, changelog pt 5).
     audio.volume = vocalsShouldBeSilent ? 0 : vocalsVolume / 100;
     vocalsAudioRef.current = audio;
     return () => { audio.pause(); audio.src = ''; vocalsAudioRef.current = null; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [separatedAudio?.vocalsUrl]);
+  }, [vocalsBlobUrl, separatedAudio?.vocalsUrl]);
 
   // Sync vocals playback with main player
   useEffect(() => {
