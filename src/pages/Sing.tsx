@@ -1375,16 +1375,27 @@ const Sing = () => {
       <div className="flex-1 flex flex-col items-center justify-center px-4 py-6 overflow-hidden min-h-0">
         <div className="w-full max-w-4xl flex flex-col items-center gap-4">
           {lyrics.length > 0 && (
-            <button
-              type="button"
-              onClick={handleRefreshLyrics}
-              disabled={refreshingLyrics}
-              title="Search again for the best lyrics for this song"
-              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground rounded-full px-3 py-1 border border-border hover:bg-muted transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              {refreshingLyrics ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              {refreshingLyrics ? 'Refreshing lyrics…' : 'Wrong lyrics? Refresh'}
-            </button>
+            <div className="flex items-center gap-2 flex-wrap justify-center">
+              <button
+                type="button"
+                onClick={handleRefreshLyrics}
+                disabled={refreshingLyrics}
+                title="Search again for the best lyrics for this song"
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground rounded-full px-3 py-1 border border-border hover:bg-muted transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {refreshingLyrics ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                {refreshingLyrics ? 'Refreshing lyrics…' : 'Wrong lyrics? Refresh'}
+              </button>
+              <a
+                href="https://lrclibup.boidu.dev/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Upload timed lyrics for this song to lrclib"
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground rounded-full px-3 py-1 border border-border hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Upload lyrics
+              </a>
+            </div>
           )}
           {lyrics.length > 0 && (lyricsInfo.mismatch || !lyricsInfo.synced) && (
             <p className="text-xs text-amber-700 dark:text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-full px-3 py-1 text-center">
