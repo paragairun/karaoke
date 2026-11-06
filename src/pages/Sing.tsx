@@ -691,9 +691,13 @@ const Sing = () => {
     audio.crossOrigin = 'anonymous';
     audio.src = separatedAudio.vocalsUrl;
     audio.preload = 'auto';
+    // Never set .muted = true on a guide vocals element — once a sibling
+    // element on the same URL has gone through createMediaElementSource(),
+    // browsers are inconsistent about whether .muted is honoured or the
+    // shared media resource takes precedence. Use volume=0 for silence only
+    // (same fix as the reference audio in useVocalsComparison, see its
+    // changelog point 5).
     audio.volume = vocalsShouldBeSilent ? 0 : vocalsVolume / 100;
-    audio.muted = vocalsShouldBeSilent; // set on creation too, not just in the sync effect below --
-                                         // defensive against any gap before that effect's first run
     vocalsAudioRef.current = audio;
     return () => { audio.pause(); audio.src = ''; vocalsAudioRef.current = null; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -735,11 +739,12 @@ const Sing = () => {
     }
   }, [isPlaying, vocalsShouldBeSilent, separatedAudio?.vocalsUrl]);
 
-  // Sync vocals volume
+  // Sync vocals volume — volume=0 for silence, never .muted (unreliable on
+  // Android WebView when a sibling element on the same URL has gone through
+  // createMediaElementSource; see useVocalsComparison changelog point 5).
   useEffect(() => {
     if (!vocalsAudioRef.current) return;
     vocalsAudioRef.current.volume = vocalsShouldBeSilent ? 0 : vocalsVolume / 100;
-    vocalsAudioRef.current.muted = vocalsShouldBeSilent;
   }, [vocalsShouldBeSilent, vocalsVolume]);
 
   // ── Final score: resolve pending phrase starts when the results appear ────
