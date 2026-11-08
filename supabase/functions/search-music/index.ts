@@ -345,8 +345,19 @@ async function searchJioSaavn(query: string): Promise<Track[]> {
   );
 
   if (pageResults.every(p => p === null)) {
-    console.log('[JioSaavn] all pages null/empty — contributing 0 results to merged pool');
-    return [];
+    // All pages timed out — Render free-tier cold-start. Wait 6s (service wakes
+    // during the timeout window) then retry once. This matches the pattern seen
+    // in production logs where the second attempt always succeeds after cold-start.
+    console.log('[JioSaavn] all pages null — Render cold-start suspected, waiting 6s then retrying once');
+    await new Promise(r => setTimeout(r, 6000));
+    const retryResults = await Promise.all(
+      Array.from({ length: PAGES_TO_FETCH }, (_, i) => fetchSaavnPage(query, i + 1))
+    );
+    if (retryResults.every(p => p === null)) {
+      console.log('[JioSaavn] retry also all-null — contributing 0 results');
+      return [];
+    }
+    pageResults.splice(0, PAGES_TO_FETCH, ...retryResults);
   }
 
   const seenIds = new Set<string>();
