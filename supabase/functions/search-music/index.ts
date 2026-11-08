@@ -170,6 +170,39 @@ function timedFetch(url: string, ms = 8000): Promise<Response> {
   return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
 }
 
+// Render free-tier services spin down after 15 min of inactivity and take
+// up to ~50s to cold-start. timedFetch with its default 8s timeout cuts the
+// request off before the server wakes, making every search return empty after
+// a quiet period. This wrapper fires a lightweight ping (HEAD /) first to
+// kick off the cold-start, waits up to RENDER_WAKE_TIMEOUT_MS for it, then
+// makes the real request with the remaining budget. Because the ping and the
+// real fetch share the same cold-start, the real fetch normally completes in
+// 1-2s once the service is awake.
+const RENDER_WAKE_TIMEOUT_MS = 30_000; // 30s — enough for a Render cold-start
+
+async function renderAwareFetch(baseUrl: string, fullUrl: string, timeoutMs: number): Promise<Response> {
+  // Fire a cheap HEAD request to wake the service. We don't await it before
+  // sending the real request — both run in parallel. If the service was
+  // already warm, the real request wins immediately and we cancel the ping.
+  const wakeCtrl = new AbortController();
+  const wakePing = fetch(baseUrl, { method: 'HEAD', signal: wakeCtrl.signal }).catch(() => {});
+
+  // Real request with the caller's timeout (or RENDER_WAKE_TIMEOUT_MS,
+  // whichever is larger — the caller's short default was fine for warm
+  // services but too short for a cold-start).
+  const effectiveTimeout = Math.max(timeoutMs, RENDER_WAKE_TIMEOUT_MS);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), effectiveTimeout);
+  try {
+    const response = await fetch(fullUrl, { signal: ctrl.signal });
+    return response;
+  } finally {
+    clearTimeout(timer);
+    wakeCtrl.abort(); // cancel the ping if still in flight
+    await wakePing;   // let it settle (never throws — .catch above)
+  }
+}
+
 function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
@@ -274,10 +307,10 @@ const SAAVN_API_BASE = 'https://jiosaavn-ckkv.onrender.com/api';
 async function fetchSaavnPage(query: string, page: number): Promise<any[] | null> {
   try {
     const url = `${SAAVN_API_BASE}/search/songs?query=${encodeURIComponent(query)}&page=${page}&limit=40`;
-    let response = await timedFetch(url);
+    let response = await renderAwareFetch(SAAVN_API_BASE, url, 8000);
     if (response.status === 429) {
       await new Promise(r => setTimeout(r, 1200));
-      response = await timedFetch(url);
+      response = await renderAwareFetch(SAAVN_API_BASE, url, 8000);
     }
     if (!response.ok) {
       console.error(`Saavn error (page ${page}):`, response.status);
@@ -395,7 +428,7 @@ async function searchGaana(query: string): Promise<Track[]> {
     // parallel requests = less exposure to that tail latency. 10 results
     // combined with JioSaavn's own results is still plenty for a search list.
     const url = `${gaanaBase.replace(/\/$/, '')}/songs/search/?query=${encodeURIComponent(query)}&limit=10`;
-    const response = await timedFetch(url, 10000);
+    const response = await renderAwareFetch(gaanaBase.replace(/\/$/, ''), url, 10000);
     if (!response.ok) {
       console.error('[Gaana] Gaana error:', response.status);
       return [];
