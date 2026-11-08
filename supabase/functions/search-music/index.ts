@@ -169,7 +169,7 @@ function isLongVersion(durationS: number | undefined): boolean {
 // fine for warm services but aborted every request on a cold start, returning
 // zero results. 30s comfortably covers cold-start; warm services still respond
 // in 1-3s so there's no user-visible cost on the happy path.
-function timedFetch(url: string, ms = 30_000): Promise<Response> {
+function timedFetch(url: string, ms = 90_000): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
