@@ -1247,7 +1247,7 @@ const Sing = () => {
             {/* Dialog header row: back (left) + title (center) + close (right) */}
             <div className="flex items-center justify-between px-4 pt-4 pb-2">
               <button
-                onClick={handleNextClick}
+                onClick={() => navigate('/')}
                 aria-label="Back"
                 className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
               >
@@ -1306,8 +1306,8 @@ const Sing = () => {
           <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-background shadow-xl max-h-[90dvh] overflow-y-auto data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
             <div className="flex items-center justify-between px-4 pt-4 pb-2">
               <button
-                onClick={handleKeepSinging}
-                aria-label="Keep singing"
+                onClick={() => navigate('/')}
+                aria-label="Back"
                 className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
               >
                 <ArrowLeft className="w-5 h-5" />
@@ -1343,8 +1343,8 @@ const Sing = () => {
           <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-background shadow-xl max-h-[90dvh] overflow-y-auto data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
             <div className="flex items-center justify-between px-4 pt-4 pb-2">
               <button
-                onClick={togglePlay}
-                aria-label="Continue singing"
+                onClick={() => navigate('/')}
+                aria-label="Back"
                 className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
               >
                 <ArrowLeft className="w-5 h-5" />
@@ -1368,11 +1368,6 @@ const Sing = () => {
                 </div>
               )}
               <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
-              <div className="flex gap-4 justify-center mt-4">
-                <Button size="lg" className="gradient-primary text-primary-foreground" onClick={togglePlay}>
-                  <Play className="w-5 h-5 mr-2" /> Continue
-                </Button>
-              </div>
             </div>
           </DialogPrimitive.Content>
         </DialogPortal>
