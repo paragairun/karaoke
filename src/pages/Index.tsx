@@ -160,6 +160,7 @@ const Index = () => {
 
   const [query, setQuery] = useState('');
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [langFilter, setLangFilter] = useState('');
   const [visibleCount, setVisibleCount] = useState(RESULTS_PAGE);
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
@@ -172,6 +173,21 @@ const Index = () => {
   // Words of the search whose results are on screen (recorded with each click).
   const lastSearchRef = useRef('');
   const pendingConfirmLeaveRef = useRef<(() => void) | null>(null);
+
+  // ── Language filter from Profile.tsx ───────────────────────────────────────
+  useEffect(() => {
+    if (!user) return;
+    try {
+      const stored = localStorage.getItem(`kp_lang_${user.id}`) || '';
+      setLangFilter(stored);
+    } catch {}
+
+    const handler = (e: Event) => {
+      setLangFilter((e as CustomEvent<string>).detail || '');
+    };
+    window.addEventListener('kp_lang_changed', handler);
+    return () => window.removeEventListener('kp_lang_changed', handler);
+  }, [user]);
 
   // Guard back button while separation is in progress
   useBackGuard((confirmLeave) => {
@@ -605,6 +621,23 @@ const Index = () => {
       {hasSearched && (
       <div className="flex-1 overflow-y-auto">
         <div className={`${CONTAINER} py-3`}>
+          {/* Language filter chips — only shown while results are on screen */}
+          {!isLoading && langFilter && (
+            <div className="flex items-center gap-2 mb-3 flex-wrap">
+              <span className="text-xs text-muted-foreground">Filtered:</span>
+              <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/30">
+                🌐 {langFilter.charAt(0).toUpperCase() + langFilter.slice(1)}
+                <button
+                  onClick={() => { setLangFilter(''); if (user) { try { localStorage.setItem(`kp_lang_${user.id}`, ''); } catch {} } }}
+                  className="ml-0.5 hover:opacity-70 transition-opacity"
+                  aria-label="Clear language filter"
+                >×</button>
+              </span>
+              <span className="text-xs text-muted-foreground">
+                · {tracks.filter(t => !langFilter || !t.language || t.language.toLowerCase() === langFilter).length} matches
+              </span>
+            </div>
+          )}
           {isLoading ? (
             <div className="py-10 text-center">
               <Loader2 className="w-6 h-6 animate-spin text-primary mx-auto mb-2" />
@@ -615,15 +648,25 @@ const Index = () => {
               No results. Try different keywords.
             </p>
           ) : tracks.length > 0 ? (
+            (() => {
+              // Apply language filter — show all when no filter, or when a track
+              // has no language tag (we don't hide tracks we can't classify).
+              const filteredTracks = langFilter
+                ? tracks.filter(t => !t.language || t.language.toLowerCase() === langFilter)
+                : tracks;
+              const displayTracks = filteredTracks.length > 0 ? filteredTracks : tracks; // fall back to unfiltered if 0 matches
+              const showingFiltered = langFilter && filteredTracks.length > 0 && filteredTracks.length < tracks.length;
+              return (
             <>
               <p className="text-xs text-muted-foreground mb-2">
-                {tracks.length} result{tracks.length !== 1 ? 's' : ''}
+                {showingFiltered ? `${filteredTracks.length} of ${tracks.length}` : tracks.length} result{tracks.length !== 1 ? 's' : ''}
+                {showingFiltered && <span className="ml-1 text-primary">(language filtered)</span>}
               </p>
               {/* 1 column on phones, 2 on tablets/laptops, 3 on very wide
                   screens. Each result is one button, so keyboards and TV
                   remotes (D-pad + OK) can move through results and select. */}
               <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-x-4 gap-y-1 items-start">
-                {tracks.slice(0, visibleCount).map(track => {
+                {displayTracks.slice(0, visibleCount).map(track => {
                   const alts = track.altVersions ?? [];
                   const open = expandedRows.has(track.id);
                   return (
@@ -657,15 +700,17 @@ const Index = () => {
                   );
                 })}
               </div>
-              {tracks.length > visibleCount && (
+              {displayTracks.length > visibleCount && (
                 <div className="py-4 text-center">
                   <Button variant="outline" size="sm" className="rounded-full text-xs"
                     onClick={() => setVisibleCount(n => n + RESULTS_PAGE)}>
-                    Show more ({tracks.length - visibleCount} more)
+                    Show more ({displayTracks.length - visibleCount} more)
                   </Button>
                 </div>
               )}
             </>
+              );
+            })()
           ) : null}
         </div>
       </div>
