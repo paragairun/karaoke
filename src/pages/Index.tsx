@@ -427,7 +427,7 @@ const Index = () => {
                 <Button variant="ghost" className="h-8 w-8 rounded-full p-0">
                   <Avatar className="h-8 w-8">
                     <AvatarFallback className="gradient-primary text-primary-foreground text-xs">
-                      {user.email?.charAt(0).toUpperCase()}
+                      {(user.user_metadata?.username || user.user_metadata?.full_name || user.email || '?').charAt(0).toUpperCase()}
                     </AvatarFallback>
                   </Avatar>
                 </Button>
