@@ -1,99 +1,25 @@
 @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Gujarati:wght@400;500;600;700&family=Noto+Sans+Gurmukhi:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600;700&display=swap');
 
-/* ── Indic script shaping fix for Safari ──────────────────────────────────────
-   Safari does NOT correctly chain combining marks (mātrās, vowel signs) across
-   font fallbacks. If the primary font (Poppins) handles the base consonant but
-   has no glyph for the combining mark, Safari renders a dotted circle placeholder
-   instead of the shaped cluster. The fix: declare @font-face rules with
-   unicode-range for each Indic script block so the browser selects the Noto
-   font for those codepoints FIRST — before Poppins is even tried. The entire
-   consonant-matra cluster then goes to one font, which has the OpenType GSUB/
-   GPOS tables to shape it correctly.
+/* ── Indic scripts (Devanagari, Bengali, Gurmukhi, Gujarati, Tamil, Telugu,
+      Kannada, Malayalam) ──────────────────────────────────────────────────────
+   The Noto Sans families for these scripts are loaded by the @import above and
+   listed in the font-family stacks below. Nothing more is needed here: Google
+   Fonts' own stylesheet already emits an @font-face per script WITH the correct
+   unicode-range, so the browser picks the right Noto family for a codepoint
+   before falling through to Poppins.
 
-   Unicode ranges covered:
-     U+0900–U+097F  Devanagari       (Hindi, Marathi, Sanskrit)
-     U+0980–U+09FF  Bengali          (Bengali, Assamese)
-     U+0A00–U+0A7F  Gurmukhi         (Punjabi)
-     U+0A80–U+0AFF  Gujarati
-     U+0B80–U+0BFF  Tamil
-     U+0C00–U+0C7F  Telugu
-     U+0C80–U+0CFF  Kannada
-     U+0D00–U+0D7F  Malayalam
-   Also include Devanagari Extended (U+A8E0–U+A8FF) and
-   Devanagari Extended-A (U+11B00–U+11B5F) for completeness.
+   Do NOT hand-write @font-face rules pointing at fonts.gstatic.com URLs. Those
+   URLs are versioned and rotate, and a stale one does not merely fail to load —
+   a declaration for a family name that Google Fonts also defines can shadow the
+   working one and break the script it was meant to fix.
+
+   The dotted circles (◌ी) that used to appear between Devanagari letters in
+   Safari were NEVER a font problem. The lyric highlight in Sing.tsx was
+   splitting each line per Unicode code point, which cuts a mātrā away from its
+   consonant into a separate <span>; the orphan mark then shapes as U+25CC
+   DOTTED CIRCLE. Fixed by splitting on grapheme clusters instead —
+   see src/lib/graphemes.ts.
 ─────────────────────────────────────────────────────────────────────────────── */
-
-@font-face {
-  font-family: 'Noto Sans Devanagari';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('https://fonts.gstatic.com/s/notosansdevanagari/v30/TuGUUVJ3RrmyNJwSAt-3A3kiKtyBTCa4BcpPiucCBiPMjfFkJJGk8qqXfnOjJW5O.woff2') format('woff2');
-  unicode-range: U+0900-097F, U+A8E0-A8FF, U+11B00-11B5F, U+1CD0-1CFF, U+200C-200D;
-}
-
-@font-face {
-  font-family: 'Noto Sans Bengali';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('https://fonts.gstatic.com/s/notosansbengali/v20/Cn-SJsCGWQxOjaGwMQ6fIiMywrNJIky6nvd8BjzVMvJx2mcSPVFpVEqE-6KmsolLudU.woff2') format('woff2');
-  unicode-range: U+0980-09FF, U+200C-200D;
-}
-
-@font-face {
-  font-family: 'Noto Sans Gurmukhi';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('https://fonts.gstatic.com/s/notosansgurmukhi/v26/w8gdH48kI8YQ6z2R1_ATJ4iiIeEOg8pVGEHE6_5QBV9hGk9A2BLiGInGDNzOywE.woff2') format('woff2');
-  unicode-range: U+0A00-0A7F, U+200C-200D;
-}
-
-@font-face {
-  font-family: 'Noto Sans Gujarati';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('https://fonts.gstatic.com/s/notosansgujarati/v24/3JDacho7hFkLqvUgQwr_a9DdIxS3tTa5EB2JiTHZJQMSJqiqMgkFScRDJJLbKoKB.woff2') format('woff2');
-  unicode-range: U+0A80-0AFF, U+200C-200D;
-}
-
-@font-face {
-  font-family: 'Noto Sans Tamil';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('https://fonts.gstatic.com/s/notosanstamil/v30/ieVl2ZhZI2eCN5jzbjEETS9weq8-19K7DRs5r9oeG1vCoGMB.woff2') format('woff2');
-  unicode-range: U+0B80-0BFF, U+200C-200D;
-}
-
-@font-face {
-  font-family: 'Noto Sans Telugu';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('https://fonts.gstatic.com/s/notosanstelugu/v24/0pplat__02iLxg_BMrQR9h9C3ukBMGMR6oFbE5H0P2jTe8HJWmOSCeBeabuKhsE.woff2') format('woff2');
-  unicode-range: U+0C00-0C7F, U+200C-200D;
-}
-
-@font-face {
-  font-family: 'Noto Sans Kannada';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('https://fonts.gstatic.com/s/notosanskannada/v30/8vIs7xs32H97qzQKnzfeWzUyUpOJmhi5L9DsizAvyLHIpXFAGiSMGnx2QHIO.woff2') format('woff2');
-  unicode-range: U+0C80-0CFF, U+200C-200D;
-}
-
-@font-face {
-  font-family: 'Noto Sans Malayalam';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('https://fonts.gstatic.com/s/notosansmalayalam/v26/sJoi3K5XjsSdcnzn071rL37lpAOsUThnDZIfPdbeSNzVakglNM-Qw8sB.woff2') format('woff2');
-  unicode-range: U+0D00-0D7F, U+200C-200D;
-}
 
 @tailwind base;
 @tailwind components;
@@ -210,11 +136,11 @@
 
   body {
     @apply bg-background text-foreground antialiased;
-    /* Noto Sans * entries come BEFORE sans-serif so Safari picks them for
-       Indic codepoints. The @font-face unicode-range rules above ensure each
-       Noto variant is selected only for its own script block, so Latin text
-       still renders in Poppins. Without listing them here, Safari would not
-       find them in the cascade even if the unicode-range matched. */
+    /* The Noto Sans * entries sit between Poppins and sans-serif so an Indic
+       codepoint Poppins has no glyph for resolves to the matching Noto family
+       rather than to an arbitrary system font. Google Fonts' own @font-face
+       rules carry the unicode-range, so each Noto family is only ever used for
+       its own script and Latin text still renders in Poppins. */
     font-family: 'Poppins', 'Noto Sans Devanagari', 'Noto Sans Bengali',
       'Noto Sans Gurmukhi', 'Noto Sans Gujarati', 'Noto Sans Tamil',
       'Noto Sans Telugu', 'Noto Sans Kannada', 'Noto Sans Malayalam',

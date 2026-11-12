@@ -94,6 +94,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useVocalSeparation, getInFlightSeparationStart, getModalWarmState, waitForWarmup } from "@/hooks/useVocalSeparation";
 import { estimateSeparationSeconds } from "@/lib/separationEstimate";
 import { fetchLyricsCached, refreshLyrics, parseDurationToSeconds, type LyricsResult } from "@/lib/lyricsClient";
+import { splitGraphemes } from "@/lib/graphemes";
 import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from "@/lib/lyricsAlign";
 import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
@@ -1438,7 +1439,11 @@ const Sing = () => {
                 ? getLineSingingDuration(line.time, nextLine?.time ?? null, vocalIntervals, lrcGap)
                 : (line.duration && line.duration > 0 ? line.duration : lrcGap);
               const lineProgress = isCurrent ? Math.min(1, Math.max(0, (currentTime - line.time) / effDur)) : isPast ? 1 : 0;
-              const chars = [...line.text];
+              // Grapheme clusters, NOT code points. [...line.text] would cut a
+              // Devanagari mātrā away from its consonant into its own <span>,
+              // leaving an orphan combining mark that the shaper renders as a
+              // dotted circle (◌ी). See src/lib/graphemes.ts.
+              const chars = splitGraphemes(line.text);
               const highlighted = isCurrent ? Math.floor(lineProgress * chars.length) : isPast ? chars.length : 0;
 
               return (
