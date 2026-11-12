@@ -4,24 +4,43 @@
 // CHANGELOG
 // v1 — Original. audioUrl as cache key, no isPartyActive state.
 // v2 — Clean rewrite. Realtime stages listener. PartyLeaderboard wired in.
-// v3 — CURRENT:
+// v3 — assigned_to shown in queue items.
+// v4 — CURRENT: sign-in required, roster identity, auto-assignment, tabs.
 //   ADDED:
-//   - assigned_to field shown in queue items (who the song is for)
-//   UI:
-//   - Header updated to reflect: queue songs here, take host device to sing
+//   - Identity gate: a signed-in participant picks their name from the host's
+//     roster before they can queue anything. The claim is stored server-side
+//     (stage_participants.user_id) so it follows them across devices, with a
+//     localStorage fast path so the picker is not shown again on reload.
+//   - Songs this device queues are assigned to the claimed participant by
+//     default — both participant_id and assigned_to are written, so the host
+//     screen, Sing.tsx and the leaderboard all agree on who is singing.
+//   - Up Next / Sung Tonight tabs, matching the host screen.
+//   - Sticky "+ Add song" bar at the bottom.
+//   CHANGED:
+//   - Guests are gone. getGuestName/setGuestName are no longer used here;
+//     identity comes from the roster, not from a name typed at join time.
 // =============================================================================
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { getDeviceId, getGuestName } from "@/hooks/usePartyDevice";
+import { getDeviceId } from "@/hooks/usePartyDevice";
 import { parseDurationToSeconds } from "@/lib/lyricsClient";
 import { PartyLeaderboard } from "@/components/PartyLeaderboard";
-import { ArrowLeft, Search, Music, Plus, X, Loader2, Mic, Check } from "lucide-react";
+import {
+  type Participant, fetchParticipants, addParticipants, claimParticipant,
+  releaseParticipant, colorFor, participantInitial,
+  getClaimedParticipantId, setClaimedParticipantId, clearClaimedParticipant,
+} from "@/lib/partyParticipants";
+import {
+  ArrowLeft, Search, Music, Plus, X, Loader2, Mic, Check, Users,
+  Trophy, Lock, UserPlus, RefreshCw,
+} from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -43,11 +62,20 @@ interface QueueItem {
   thumbnail_url: string | null;
   singer_name: string;
   device_id: string;
+  position: number;
   status: 'queued' | 'ready' | 'singing' | 'completed' | 'skipped';
   score: number | null;
   rating: string | null;
   assigned_to: string | null;
+  participant_id: string | null;
 }
+
+type Tab = 'queue' | 'sung';
+
+const RATING_COLOR: Record<string, string> = {
+  L: 'text-yellow-400', S: 'text-score-perfect', A: 'text-score-great',
+  B: 'text-score-good', C: 'text-score-ok', D: 'text-score-ok', F: 'text-score-miss',
+};
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -61,33 +89,45 @@ export default function PartyQueue() {
   const [stageName, setStageName] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [myName, setMyName] = useState('');
   const [isPartyActive, setIsPartyActive] = useState(true);
 
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [me, setMe] = useState<Participant | null>(null);
+  const [claiming, setClaiming] = useState<string | null>(null);
+  const [ownNameDraft, setOwnNameDraft] = useState('');
+  const [addingOwnName, setAddingOwnName] = useState(false);
+
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [tab, setTab] = useState<Tab>('queue');
+
+  const [addOpen, setAddOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchTrack[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [addedId, setAddedId] = useState<string | null>(null);
-  const [queue, setQueue] = useState<QueueItem[]>([]);
 
   const deviceId = getDeviceId();
+  const upperCode = (code ?? '').toUpperCase();
 
   // ── Load stage ──────────────────────────────────────────────────────────────
   useEffect(() => {
     if (authLoading || !code) return;
 
-    const displayName = user
-      ? (user.user_metadata?.username || user.user_metadata?.full_name || 'Singer')
-      : getGuestName(code.toUpperCase());
-
-    if (!displayName) { navigate('/party/join'); return; }
-    setMyName(displayName);
+    // Sign-in is required to join a party (v4). Send them to auth and bring
+    // them straight back to this party afterwards.
+    if (!user) {
+      try {
+        sessionStorage.setItem('authRedirectTo', `/party/${upperCode}/queue`);
+      } catch { /* private mode */ }
+      navigate('/auth', { state: { from: `/party/${upperCode}/queue` } });
+      return;
+    }
 
     const load = async () => {
       const { data } = await supabase
         .from('stages')
         .select('id, name, is_active')
-        .eq('code', code.toUpperCase())
+        .eq('code', upperCode)
         .maybeSingle();
 
       if (!data || !data.is_active) { setNotFound(true); setLoading(false); return; }
@@ -96,7 +136,42 @@ export default function PartyQueue() {
       setLoading(false);
     };
     load();
-  }, [code, user, authLoading, navigate]);
+  }, [code, upperCode, user, authLoading, navigate]);
+
+  // ── Roster + identity ───────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!stageId || !user) return;
+
+    const load = async () => {
+      const list = await fetchParticipants(stageId);
+      setParticipants(list);
+
+      // Server truth first: a row already claimed by this account.
+      const mine = list.find(p => p.user_id === user.id);
+      if (mine) {
+        setMe(mine);
+        setClaimedParticipantId(upperCode, mine.id);
+        return;
+      }
+
+      // Fast path: this browser claimed a row earlier and the account matches.
+      const cachedId = getClaimedParticipantId(upperCode);
+      const cached = cachedId ? list.find(p => p.id === cachedId) : null;
+      if (cached && (cached.user_id === null || cached.user_id === user.id)) {
+        setMe(cached);
+        return;
+      }
+
+      setMe(null);
+    };
+
+    load();
+    const channel = supabase
+      .channel(`stage-participants-q-${stageId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stage_participants', filter: `stage_id=eq.${stageId}` }, load)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [stageId, user, upperCode]);
 
   // ── Realtime queue + party-ended listener ───────────────────────────────────
   useEffect(() => {
@@ -105,9 +180,10 @@ export default function PartyQueue() {
     const fetchQueue = async () => {
       const { data } = await supabase
         .from('stage_queue')
-        .select('id, song_title, song_artist, thumbnail_url, singer_name, device_id, status, score, rating, assigned_to')
+        .select('id, song_title, song_artist, thumbnail_url, singer_name, device_id, position, status, score, rating, assigned_to, participant_id')
         .eq('stage_id', stageId)
-        .order('position', { ascending: true });
+        .order('position', { ascending: true })
+        .order('created_at', { ascending: true });
       if (data) setQueue(data as QueueItem[]);
     };
     fetchQueue();
@@ -117,11 +193,10 @@ export default function PartyQueue() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'stage_queue', filter: `stage_id=eq.${stageId}` }, fetchQueue)
       .subscribe();
 
-    // Listen for host ending the party
     const stageChannel = supabase
       .channel(`stage-active-${stageId}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'stages', filter: `id=eq.${stageId}` },
-        (payload) => { if (payload.new?.is_active === false) setIsPartyActive(false); })
+        (payload) => { if ((payload.new as any)?.is_active === false) setIsPartyActive(false); })
       .subscribe();
 
     return () => {
@@ -130,7 +205,72 @@ export default function PartyQueue() {
     };
   }, [stageId]);
 
-  // ── Search ──────────────────────────────────────────────────────────────────
+  // ── Derived ─────────────────────────────────────────────────────────────────
+  const singingSong = queue.find(q => q.status === 'singing');
+  const queuedSongs = useMemo(() => queue.filter(q => q.status === 'queued'), [queue]);
+  const sungSongs = useMemo(() => queue.filter(q => q.status === 'completed').slice().reverse(), [queue]);
+  const byId = useMemo(() => {
+    const m = new Map<string, Participant>();
+    participants.forEach(p => m.set(p.id, p));
+    return m;
+  }, [participants]);
+  const openNames = participants.filter(p => !p.user_id);
+
+  // ── Identity actions ────────────────────────────────────────────────────────
+
+  const handleClaim = useCallback(async (p: Participant) => {
+    if (!user) return;
+    setClaiming(p.id);
+    const { ok, error } = await claimParticipant(p.id, user.id, deviceId);
+    setClaiming(null);
+    if (!ok) {
+      toast({ title: error ?? 'Could not take that name', variant: 'destructive' });
+      if (stageId) setParticipants(await fetchParticipants(stageId));
+      return;
+    }
+    setClaimedParticipantId(upperCode, p.id);
+    setMe({ ...p, user_id: user.id, device_id: deviceId });
+    toast({ title: `You're in as ${p.name}` });
+  }, [user, deviceId, upperCode, stageId, toast]);
+
+  /**
+   * Hands this name back to the party so somebody else can take it, and
+   * returns to the picker. Without this, tapping the wrong name on the way in
+   * would strand you as that person for the rest of the night.
+   */
+  const handleSwitchName = useCallback(async () => {
+    if (!me || !user) return;
+    await releaseParticipant(me.id, user.id);
+    clearClaimedParticipant(upperCode);
+    setMe(null);
+    if (stageId) setParticipants(await fetchParticipants(stageId));
+  }, [me, user, upperCode, stageId]);
+
+  /** For someone whose name the host didn't add — they add themselves. */
+  const handleAddOwnName = useCallback(async () => {
+    const n = ownNameDraft.trim();
+    if (!n || !stageId || !user) return;
+    setAddingOwnName(true);
+    const { added, error } = await addParticipants(stageId, [n], { startIndex: participants.length });
+    setAddingOwnName(false);
+    if (error || added.length === 0) {
+      toast({ title: error ?? 'Could not add your name', variant: 'destructive' });
+      return;
+    }
+    // addParticipants leaves user_id null for non-host names, so claim it now.
+    const row = added[0];
+    const { ok } = await claimParticipant(row.id, user.id, deviceId);
+    if (ok) {
+      setClaimedParticipantId(upperCode, row.id);
+      setMe({ ...row, user_id: user.id, device_id: deviceId });
+      setOwnNameDraft('');
+      toast({ title: `You're in as ${row.name}` });
+    }
+    setParticipants(await fetchParticipants(stageId));
+  }, [ownNameDraft, stageId, user, participants.length, deviceId, upperCode, toast]);
+
+  // ── Queue actions ───────────────────────────────────────────────────────────
+
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
     setIsSearching(true);
@@ -145,10 +285,14 @@ export default function PartyQueue() {
     }
   }, [query, toast]);
 
-  // ── Add song ────────────────────────────────────────────────────────────────
   const handleAdd = async (track: SearchTrack) => {
-    if (!stageId) return;
+    if (!stageId || !me) return;
     setAddedId(track.id);
+
+    // A song queued from this phone belongs to this phone's participant by
+    // default — that is the whole point of claiming a name on the way in.
+    const nextPosition = queue.reduce((max, q) => Math.max(max, q.position ?? 0), 0) + 1;
+
     const { error } = await supabase.from('stage_queue').insert({
       stage_id: stageId,
       track_id: track.id,
@@ -159,15 +303,19 @@ export default function PartyQueue() {
       duration_seconds: parseDurationToSeconds(track.duration) ?? null,
       language: track.language ?? null,
       album: track.album ?? null,
-      singer_name: myName,
+      singer_name: me.name,
       device_id: deviceId,
       status: 'queued',
+      position: nextPosition,
+      participant_id: me.id,
+      assigned_to: me.name,
     });
+
     if (error) {
       toast({ title: 'Could not add song', variant: 'destructive' });
       setAddedId(null);
     } else {
-      toast({ title: 'Added to queue!' });
+      toast({ title: 'Added to queue!', description: `For ${me.name}` });
       setTimeout(() => setAddedId(null), 1500);
     }
   };
@@ -176,12 +324,8 @@ export default function PartyQueue() {
     await supabase.from('stage_queue').delete().eq('id', id);
   };
 
-  // ── Derived ─────────────────────────────────────────────────────────────────
-  const singingSong = queue.find(q => q.status === 'singing');
-  const queuedSongs = queue.filter(q => q.status === 'queued');
-
   // ── Early returns ───────────────────────────────────────────────────────────
-  if (loading || authLoading) {
+  if (loading || authLoading || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-6 h-6 animate-spin text-primary" />
@@ -198,102 +342,369 @@ export default function PartyQueue() {
     );
   }
 
-  // ── Render ──────────────────────────────────────────────────────────────────
+  // ── Identity gate ───────────────────────────────────────────────────────────
+  // Nothing can be queued until we know which singer this phone belongs to.
+  if (!me) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-md">
+          <Link to="/" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-6">
+            <ArrowLeft className="w-4 h-4" /> Back
+          </Link>
+
+          <div className="rounded-2xl border border-border bg-card p-6">
+            <div className="flex flex-col items-center mb-5">
+              <div className="w-14 h-14 rounded-2xl gradient-primary flex items-center justify-center mb-3">
+                <Users className="w-7 h-7 text-primary-foreground" />
+              </div>
+              <h1 className="text-xl font-semibold text-center">Who are you?</h1>
+              <p className="text-sm text-muted-foreground text-center mt-1">
+                Pick your name in <span className="font-medium text-foreground">{stageName}</span> so your
+                songs land on your turn.
+              </p>
+            </div>
+
+            {openNames.length > 0 ? (
+              <div className="space-y-1.5 mb-4">
+                {openNames.map(p => {
+                  const c = colorFor(p.color_index);
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => handleClaim(p)}
+                      disabled={claiming !== null}
+                      className="w-full flex items-center gap-3 p-3 rounded-xl border border-border hover:border-primary hover:bg-muted/50 transition-colors disabled:opacity-50"
+                    >
+                      <span className={`w-10 h-10 rounded-full flex items-center justify-center text-base font-bold text-white shrink-0 ${c.dot}`}>
+                        {participantInitial(p.name)}
+                      </span>
+                      <span className="flex-1 text-left font-medium">{p.name}</span>
+                      {claiming === p.id
+                        ? <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+                        : <span className="text-xs text-primary font-medium">That's me</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground text-center mb-4 bg-muted/50 rounded-xl p-3">
+                {participants.length === 0
+                  ? "The host hasn't added any names yet — add yours below."
+                  : 'Every name on the list is taken. Add yours below.'}
+              </p>
+            )}
+
+            {/* Add your own name */}
+            <div className="pt-4 border-t border-border">
+              <p className="text-xs text-muted-foreground mb-2 flex items-center gap-1.5">
+                <UserPlus className="w-3.5 h-3.5" /> Not on the list?
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Your name"
+                  value={ownNameDraft}
+                  onChange={e => setOwnNameDraft(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddOwnName(); } }}
+                  maxLength={40}
+                  className="h-11"
+                />
+                <Button
+                  onClick={handleAddOwnName}
+                  disabled={addingOwnName || !ownNameDraft.trim()}
+                  className="h-11 shrink-0 gradient-primary text-primary-foreground"
+                >
+                  {addingOwnName ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Join'}
+                </Button>
+              </div>
+            </div>
+
+            {/* Taken names, for orientation */}
+            {participants.some(p => p.user_id) && (
+              <div className="mt-4 pt-4 border-t border-border">
+                <p className="text-xs text-muted-foreground mb-2">Already in the party</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {participants.filter(p => p.user_id).map(p => {
+                    const c = colorFor(p.color_index);
+                    return (
+                      <span key={p.id} className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-xs font-medium ${c.bg} ${c.text}`}>
+                        <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[0.625rem] font-bold text-white ${c.dot}`}>
+                          {participantInitial(p.name)}
+                        </span>
+                        {p.name}
+                        <Lock className="w-2.5 h-2.5 opacity-60" />
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Main render ─────────────────────────────────────────────────────────────
+  const meColor = colorFor(me.color_index);
+
   return (
     <div className="min-h-screen bg-background">
-      <header className="glass border-b border-border p-4 sticky top-0 z-50">
+
+      <header className="glass border-b border-border p-4 sticky top-0 z-40">
         <div className="max-w-xl mx-auto flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <h1 className="font-semibold text-base flex items-center gap-2 truncate">
               <Mic className="w-4 h-4 text-primary shrink-0" />{stageName}
             </h1>
-            <p className="text-xs text-muted-foreground">Queue songs here · take host's device to sing</p>
+            <p className="text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap">
+              Singing as
+              <span className={`inline-flex items-center gap-1 font-medium ${meColor.text}`}>
+                <span className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[0.5rem] font-bold text-white ${meColor.dot}`}>
+                  {participantInitial(me.name)}
+                </span>
+                {me.name}
+              </span>
+              <button
+                onClick={handleSwitchName}
+                title="Not you? Pick a different name"
+                className="inline-flex items-center gap-0.5 text-[0.6875rem] underline underline-offset-2 hover:text-foreground transition-colors"
+              >
+                <RefreshCw className="w-2.5 h-2.5" /> switch
+              </button>
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0 text-xs text-muted-foreground">
+            <Users className="w-3.5 h-3.5" />
+            <span className="font-semibold tabular-nums">{participants.length}</span>
           </div>
           <Link to="/"><Button variant="outline" size="sm" className="shrink-0 gap-1"><ArrowLeft className="w-4 h-4" />Leave</Button></Link>
         </div>
       </header>
 
-      <main className="max-w-xl mx-auto p-4 space-y-5">
-
-        {/* Search + add */}
-        <div className="flex gap-2">
-          <Input
-            placeholder="Search a song to add..."
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && handleSearch()}
-            className="rounded-full"
-          />
-          <Button onClick={handleSearch} disabled={isSearching || !query.trim()} size="icon" className="gradient-primary text-primary-foreground rounded-full shrink-0">
-            {isSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-          </Button>
-        </div>
-
-        {results.length > 0 && (
-          <div className="rounded-xl border border-border overflow-hidden">
-            {results.map(track => (
-              <div key={track.id} className="flex items-center gap-3 p-2 hover:bg-muted/50 border-b border-border/50 last:border-0">
-                <div className="w-10 h-10 rounded-lg bg-muted shrink-0 overflow-hidden">
-                  {track.thumbnail ? <img src={track.thumbnail} alt="" className="w-full h-full object-cover" loading="lazy" /> : <Music className="w-4 h-4 m-3 text-muted-foreground" />}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium truncate">{track.title}</p>
-                  <p className="text-xs text-muted-foreground truncate">{track.artist}</p>
-                </div>
-                <Button size="sm" variant="outline" className="h-8 shrink-0" onClick={() => handleAdd(track)} disabled={addedId === track.id}>
-                  {addedId === track.id ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
+      <main className="max-w-xl mx-auto p-4 pb-24 space-y-4">
 
         {/* Now singing */}
         {singingSong && (
           <div className="rounded-2xl border-2 border-primary bg-card p-4">
             <p className="text-xs text-muted-foreground mb-1">On stage now</p>
             <p className="font-semibold truncate">{singingSong.song_title}</p>
-            <p className="text-sm text-muted-foreground">{singingSong.assigned_to || singingSong.singer_name}</p>
+            <p className="text-sm text-muted-foreground">
+              {singingSong.assigned_to || singingSong.singer_name}
+            </p>
           </div>
         )}
 
-        {/* Queue */}
-        {queuedSongs.length > 0 && (
-          <div>
-            <p className="text-xs text-muted-foreground mb-2 px-1">Up next ({queuedSongs.length})</p>
-            <div className="rounded-xl border border-border overflow-hidden">
-              {queuedSongs.map((item, i) => (
-                <div key={item.id} className={`flex items-center gap-3 p-3 hover:bg-muted/40 transition-colors ${i > 0 ? 'border-t border-border/50' : ''}`}>
-                  <div className="w-9 h-9 rounded-lg bg-muted shrink-0 overflow-hidden flex items-center justify-center">
-                    {item.thumbnail_url ? <img src={item.thumbnail_url} alt="" className="w-full h-full object-cover" loading="lazy" /> : <Music className="w-3.5 h-3.5 text-muted-foreground" />}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{item.song_title}</p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {item.assigned_to ? <><span className="text-primary font-medium">{item.assigned_to}</span> · {item.singer_name}</> : item.singer_name}
-                    </p>
-                  </div>
-                  {item.device_id === deviceId && (
-                    <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => handleRemove(item.id)}>
-                      <X className="w-4 h-4" />
-                    </Button>
-                  )}
-                </div>
-              ))}
+        {/* Tabs */}
+        <div className="flex gap-2 p-1 rounded-full bg-muted/50">
+          {([
+            { key: 'queue' as Tab, label: `Up Next (${queuedSongs.length})` },
+            { key: 'sung'  as Tab, label: `Sung Tonight (${sungSongs.length})` },
+          ]).map(({ key, label }) => (
+            <button
+              key={key}
+              onClick={() => setTab(key)}
+              className={`flex-1 px-4 py-2 text-sm font-semibold rounded-full transition-colors ${
+                tab === key
+                  ? 'gradient-primary text-primary-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Up Next */}
+        {tab === 'queue' && (
+          queuedSongs.length === 0 ? (
+            <div className="text-center py-10">
+              <Music className="w-10 h-10 text-muted-foreground/40 mx-auto mb-3" />
+              <p className="text-sm text-muted-foreground">Nothing queued yet.</p>
+              <p className="text-xs text-muted-foreground/60 mt-1">Tap Add song to put one in.</p>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-xl border border-border overflow-hidden">
+              {queuedSongs.map((item, i) => {
+                const p = item.participant_id ? byId.get(item.participant_id) ?? null : null;
+                const c = p ? colorFor(p.color_index) : null;
+                const mine = item.participant_id === me.id || item.device_id === deviceId;
+                return (
+                  <div key={item.id} className={`flex items-center gap-3 p-3 hover:bg-muted/40 transition-colors ${i > 0 ? 'border-t border-border/50' : ''}`}>
+                    <div className="relative w-10 h-10 rounded-lg bg-muted shrink-0 overflow-hidden flex items-center justify-center">
+                      {item.thumbnail_url
+                        ? <img src={item.thumbnail_url} alt="" className="w-full h-full object-cover" loading="lazy" />
+                        : <Music className="w-3.5 h-3.5 text-muted-foreground" />}
+                      <span className="absolute top-0 left-0 w-4 h-4 rounded-br-md bg-black/70 text-white text-[0.5625rem] font-bold flex items-center justify-center">
+                        {i + 1}
+                      </span>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium truncate">{item.song_title}</p>
+                      <p className="text-xs text-muted-foreground truncate">{item.song_artist}</p>
+                      {p && c && (
+                        <span className={`inline-flex items-center gap-1 mt-0.5 text-[0.6875rem] font-medium ${c.text}`}>
+                          <span className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[0.5rem] font-bold text-white ${c.dot}`}>
+                            {participantInitial(p.name)}
+                          </span>
+                          {p.name}
+                        </span>
+                      )}
+                    </div>
+                    {mine && (
+                      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => handleRemove(item.id)}>
+                        <X className="w-4 h-4" />
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {/* Sung Tonight */}
+        {tab === 'sung' && (
+          sungSongs.length === 0 ? (
+            <div className="text-center py-10">
+              <Trophy className="w-10 h-10 text-muted-foreground/40 mx-auto mb-3" />
+              <p className="text-sm text-muted-foreground">Nothing sung yet tonight.</p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-border overflow-hidden">
+              {sungSongs.map((item, i) => {
+                const p = item.participant_id ? byId.get(item.participant_id) ?? null : null;
+                const c = p ? colorFor(p.color_index) : null;
+                return (
+                  <div key={item.id} className={`flex items-center gap-3 p-3 ${i > 0 ? 'border-t border-border/50' : ''}`}>
+                    <div className="w-10 h-10 rounded-lg bg-muted shrink-0 overflow-hidden flex items-center justify-center">
+                      {item.thumbnail_url
+                        ? <img src={item.thumbnail_url} alt="" className="w-full h-full object-cover" loading="lazy" />
+                        : <Music className="w-3.5 h-3.5 text-muted-foreground" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium truncate">{item.song_title}</p>
+                      {p && c ? (
+                        <span className={`inline-flex items-center gap-1 text-[0.6875rem] font-medium ${c.text}`}>
+                          <span className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[0.5rem] font-bold text-white ${c.dot}`}>
+                            {participantInitial(p.name)}
+                          </span>
+                          {p.name}
+                        </span>
+                      ) : (
+                        <p className="text-xs text-muted-foreground truncate">{item.assigned_to || item.singer_name}</p>
+                      )}
+                    </div>
+                    <div className="text-right shrink-0">
+                      {item.rating && (
+                        <p className={`text-base font-bold leading-none ${RATING_COLOR[item.rating] ?? 'text-muted-foreground'}`}>
+                          {item.rating}
+                        </p>
+                      )}
+                      {item.score !== null && <p className="text-xs font-semibold tabular-nums mt-0.5">{item.score}</p>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
         )}
 
         {/* Party leaderboard */}
         {stageId && (
           <PartyLeaderboard
             stageId={stageId}
-            currentSingerName={singingSong?.singer_name ?? null}
+            currentSingerName={singingSong?.assigned_to ?? singingSong?.singer_name ?? null}
             isPartyActive={isPartyActive}
           />
         )}
 
       </main>
+
+      {/* Sticky Add song bar */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 p-4 bg-gradient-to-t from-background via-background to-transparent pointer-events-none">
+        <div className="max-w-xl mx-auto pointer-events-auto">
+          <Button
+            onClick={() => setAddOpen(true)}
+            disabled={!isPartyActive}
+            className="w-full h-14 rounded-full gradient-primary text-primary-foreground text-base font-semibold shadow-lg"
+          >
+            <Plus className="w-5 h-5 mr-2" /> Add song
+          </Button>
+        </div>
+      </div>
+
+      {/* Add song sheet */}
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold tracking-widest uppercase text-muted-foreground">
+              Add a song
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <Input
+                placeholder="Search a song or artist..."
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && handleSearch()}
+                className="rounded-full h-11"
+                autoFocus
+              />
+              <Button
+                onClick={handleSearch}
+                disabled={isSearching || !query.trim()}
+                size="icon"
+                className="gradient-primary text-primary-foreground rounded-full h-11 w-11 shrink-0"
+              >
+                {isSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+              </Button>
+            </div>
+
+            <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+              <Mic className="w-3.5 h-3.5" /> Singing as
+              <span className={`inline-flex items-center gap-1 font-medium ${meColor.text}`}>
+                <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[0.5625rem] font-bold text-white ${meColor.dot}`}>
+                  {participantInitial(me.name)}
+                </span>
+                {me.name}
+              </span>
+            </p>
+
+            {results.length > 0 ? (
+              <div className="rounded-xl border border-border overflow-hidden">
+                {results.map(track => (
+                  <div key={track.id} className="flex items-center gap-3 p-2 hover:bg-muted/50 border-b border-border/50 last:border-0">
+                    <div className="w-10 h-10 rounded-lg bg-muted shrink-0 overflow-hidden flex items-center justify-center">
+                      {track.thumbnail
+                        ? <img src={track.thumbnail} alt="" className="w-full h-full object-cover" loading="lazy" />
+                        : <Music className="w-4 h-4 text-muted-foreground" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium truncate">{track.title}</p>
+                      <p className="text-xs text-muted-foreground truncate">{track.artist}</p>
+                    </div>
+                    <Button
+                      size="icon"
+                      className="h-9 w-9 shrink-0 rounded-full gradient-primary text-primary-foreground"
+                      onClick={() => handleAdd(track)}
+                      disabled={addedId === track.id}
+                    >
+                      {addedId === track.id ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-center text-xs text-muted-foreground py-6">
+                Search for a song to add it to the queue.
+              </p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
     </div>
   );
 }

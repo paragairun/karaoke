@@ -130,6 +130,8 @@ export type Database = {
           id: string
           is_active: boolean
           name: string
+          num_participants: number | null
+          updated_at: string | null
         }
         Insert: {
           code: string
@@ -138,6 +140,8 @@ export type Database = {
           id?: string
           is_active?: boolean
           name: string
+          num_participants?: number | null
+          updated_at?: string | null
         }
         Update: {
           code?: string
@@ -146,12 +150,48 @@ export type Database = {
           id?: string
           is_active?: boolean
           name?: string
+          num_participants?: number | null
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
+      stage_participants: {
+        Row: {
+          color_index: number
+          created_at: string
+          device_id: string | null
+          id: string
+          is_host: boolean
+          name: string
+          stage_id: string
+          user_id: string | null
+        }
+        Insert: {
+          color_index?: number
+          created_at?: string
+          device_id?: string | null
+          id?: string
+          is_host?: boolean
+          name: string
+          stage_id: string
+          user_id?: string | null
+        }
+        Update: {
+          color_index?: number
+          created_at?: string
+          device_id?: string | null
+          id?: string
+          is_host?: boolean
+          name?: string
+          stage_id?: string
+          user_id?: string | null
         }
         Relationships: []
       }
       stage_queue: {
         Row: {
           album: string | null
+          assigned_to: string | null
           audio_url: string
           created_at: string
           device_id: string
@@ -159,6 +199,7 @@ export type Database = {
           id: string
           instrumental_url: string | null
           language: string | null
+          participant_id: string | null
           position: number
           rating: string | null
           score: number | null
@@ -173,6 +214,7 @@ export type Database = {
         }
         Insert: {
           album?: string | null
+          assigned_to?: string | null
           audio_url: string
           created_at?: string
           device_id: string
@@ -180,6 +222,7 @@ export type Database = {
           id?: string
           instrumental_url?: string | null
           language?: string | null
+          participant_id?: string | null
           position?: number
           rating?: string | null
           score?: number | null
@@ -194,6 +237,7 @@ export type Database = {
         }
         Update: {
           album?: string | null
+          assigned_to?: string | null
           audio_url?: string
           created_at?: string
           device_id?: string
@@ -201,6 +245,7 @@ export type Database = {
           id?: string
           instrumental_url?: string | null
           language?: string | null
+          participant_id?: string | null
           position?: number
           rating?: string | null
           score?: number | null
