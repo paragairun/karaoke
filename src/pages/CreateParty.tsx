@@ -23,20 +23,14 @@ import { useState, useCallback, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { addParticipants, colorFor, participantInitial } from "@/lib/partyParticipants";
+import { colorFor, participantInitial } from "@/lib/partyParticipants";
+import { createParty } from "@/lib/createParty";
 import { ArrowLeft, Mic, Loader2, Plus, X, Users } from "lucide-react";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // no I/O — avoids confusion with 1/0
-const MAX_PARTICIPANTS = 50;
-
-function generateCode(): string {
-  return Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
-}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -80,48 +74,29 @@ export default function CreateParty() {
   const handleCreate = useCallback(async () => {
     if (!user || !partyName.trim()) return;
     setIsCreating(true);
-
-    // The host is always singer #1 on the roster.
-    const roster = [hostName, ...names];
-
     try {
-      // Retry up to 5 times on code collision (unique constraint violation)
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const code = generateCode();
-        const { data, error } = await supabase
-          .from('stages')
-          .insert({
-            code,
-            name: partyName.trim(),
-            host_user_id: user.id,
-            num_participants: roster.length >= 2 ? roster.length : null,
-          })
-          .select('id')
-          .single();
+      const result = await createParty({
+        name: partyName,
+        hostUserId: user.id,
+        hostName,
+        participantNames: names,
+      });
 
-        if (!error && data) {
-          // Seed the roster. Non-fatal: if this fails the party still opens and
-          // the host can add names from the stage screen, so we warn rather
-          // than block on it.
-          const { error: rosterError } = await addParticipants(data.id, roster, {
-            hostUserId: user.id,
-            hostName,
-          });
-          if (rosterError) console.warn('[CreateParty] roster seed failed:', rosterError);
-
-          // Store stageId so Sing.tsx can link scores to this party
-          sessionStorage.setItem('pendingPartyStageId', data.id);
-          navigate(`/party/${code}/stage`);
-          return;
-        }
-        if (error?.code !== '23505') {
-          // Not a collision — real error, stop retrying
-          console.error('[CreateParty] Failed:', error);
-          toast({ title: 'Could not start party', description: 'Please try again', variant: 'destructive' });
-          return;
-        }
+      if (!result.ok) {
+        toast({ title: result.error, description: 'Please try again', variant: 'destructive' });
+        return;
       }
-      toast({ title: 'Could not start party', description: 'Please try again', variant: 'destructive' });
+
+      if (result.data.rosterWarning) {
+        toast({
+          title: 'Party started',
+          description: "Couldn't add everyone — you can add names from the party screen",
+        });
+      }
+
+      // Lets Sing.tsx link scores from this device back to the party
+      sessionStorage.setItem('pendingPartyStageId', result.data.stageId);
+      navigate(`/party/${result.data.code}/stage`);
     } finally {
       setIsCreating(false);
     }

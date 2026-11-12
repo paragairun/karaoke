@@ -129,6 +129,7 @@ export type Database = {
           host_user_id: string
           id: string
           is_active: boolean
+          fair_order: boolean
           name: string
           num_participants: number | null
           updated_at: string | null
@@ -139,6 +140,7 @@ export type Database = {
           host_user_id: string
           id?: string
           is_active?: boolean
+          fair_order?: boolean
           name: string
           num_participants?: number | null
           updated_at?: string | null
@@ -149,6 +151,7 @@ export type Database = {
           host_user_id?: string
           id?: string
           is_active?: boolean
+          fair_order?: boolean
           name?: string
           num_participants?: number | null
           updated_at?: string | null
@@ -200,6 +203,7 @@ export type Database = {
           instrumental_url: string | null
           language: string | null
           participant_id: string | null
+          participant_id_2: string | null
           position: number
           rating: string | null
           score: number | null
@@ -223,6 +227,7 @@ export type Database = {
           instrumental_url?: string | null
           language?: string | null
           participant_id?: string | null
+          participant_id_2?: string | null
           position?: number
           rating?: string | null
           score?: number | null
@@ -246,6 +251,7 @@ export type Database = {
           instrumental_url?: string | null
           language?: string | null
           participant_id?: string | null
+          participant_id_2?: string | null
           position?: number
           rating?: string | null
           score?: number | null

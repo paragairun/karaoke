@@ -33,17 +33,19 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { createParty, rosterNamesOf } from '@/lib/createParty';
 import { useToast } from '@/hooks/use-toast';
 import {
   ArrowLeft, Mic, Loader2, User, Lock, Save, X,
   Music2, Trophy, Calendar, Users, Star, ChevronRight,
   Heart, Trash2, Copy, Share2, Globe, Flame, Medal,
-  CheckCircle2,
+  CheckCircle2, RotateCcw,
 } from 'lucide-react';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface StageRow {
+  id: string;
   code: string;
   name: string;
   created_at: string;
@@ -311,6 +313,7 @@ export default function Profile() {
   const [stages, setStages] = useState<StageRow[]>([]);
   const [loadingStages, setLoadingStages] = useState(true);
   const [endingCode, setEndingCode] = useState<string | null>(null);
+  const [rehostingCode, setRehostingCode] = useState<string | null>(null);
 
   // ── Scores ────────────────────────────────────────────────────────────────
   const [scores, setScores] = useState<ScoreRow[]>([]);
@@ -346,7 +349,7 @@ export default function Profile() {
     if (!user) return;
     supabase
       .from('stages')
-      .select('code, name, created_at, updated_at, is_active')
+      .select('id, code, name, created_at, updated_at, is_active')
       .eq('host_user_id', user.id)
       .order('created_at', { ascending: false })
       .limit(100)
@@ -434,6 +437,33 @@ export default function Profile() {
       toast({ title: 'Party ended' });
     }
   }, [user, toast]);
+
+  /**
+   * Starts a fresh party carrying the same name and roster. A group that sings
+   * together every week should not retype five names every week.
+   */
+  const handleHostAgain = useCallback(async (stage: StageRow) => {
+    if (!user) return;
+    setRehostingCode(stage.code);
+    try {
+      const names = await rosterNamesOf(stage.id);
+      const result = await createParty({
+        name: stage.name,
+        hostUserId: user.id,
+        hostName: displayName || 'Host',
+        participantNames: names,
+      });
+
+      if (!result.ok) {
+        toast({ title: result.error, variant: 'destructive' });
+        return;
+      }
+      sessionStorage.setItem('pendingPartyStageId', result.data.stageId);
+      navigate(`/party/${result.data.code}/stage`);
+    } finally {
+      setRehostingCode(null);
+    }
+  }, [user, displayName, navigate, toast]);
 
   const handleCopyPartyLink = useCallback((code: string) => {
     const url = `${window.location.origin}/party/${code}/queue`;
@@ -882,7 +912,7 @@ export default function Profile() {
               ) : (
                 <div className="space-y-2">
                   {pastStages.map(stage => (
-                    <PartyRow key={stage.code} stage={stage} onEnd={handleEndParty} onCopy={handleCopyPartyLink} endingCode={endingCode} past />
+                    <PartyRow key={stage.code} stage={stage} onEnd={handleEndParty} onCopy={handleCopyPartyLink} onHostAgain={handleHostAgain} endingCode={endingCode} rehostingCode={rehostingCode} past />
                   ))}
                 </div>
               )}
@@ -1013,11 +1043,13 @@ interface PartyRowProps {
   stage: StageRow;
   onEnd: (code: string) => void;
   onCopy: (code: string) => void;
+  onHostAgain?: (stage: StageRow) => void;
   endingCode: string | null;
+  rehostingCode?: string | null;
   past?: boolean;
 }
 
-function PartyRow({ stage, onEnd, onCopy, endingCode, past }: PartyRowProps) {
+function PartyRow({ stage, onEnd, onCopy, onHostAgain, endingCode, rehostingCode, past }: PartyRowProps) {
   return (
     <div className="flex items-center justify-between p-3 rounded-xl bg-muted/40">
       <div className="min-w-0">
@@ -1033,7 +1065,21 @@ function PartyRow({ stage, onEnd, onCopy, endingCode, past }: PartyRowProps) {
         >
           <Copy className="w-3.5 h-3.5 text-muted-foreground" />
         </button>
-        {!past && (
+        {past ? (
+          onHostAgain && (
+            <Button
+              size="sm" variant="outline" className="h-8 gap-1.5"
+              onClick={() => onHostAgain(stage)}
+              disabled={rehostingCode === stage.code}
+              title="Start a new party with the same singers"
+            >
+              {rehostingCode === stage.code
+                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                : <RotateCcw className="w-3.5 h-3.5" />}
+              Host again
+            </Button>
+          )
+        ) : (
           <>
             <Button
               size="sm" variant="outline"

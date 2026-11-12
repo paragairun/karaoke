@@ -68,6 +68,7 @@ interface QueueItem {
   rating: string | null;
   assigned_to: string | null;
   participant_id: string | null;
+  participant_id_2: string | null;
 }
 
 type Tab = 'queue' | 'sung';
@@ -76,6 +77,31 @@ const RATING_COLOR: Record<string, string> = {
   L: 'text-yellow-400', S: 'text-score-perfect', A: 'text-score-great',
   B: 'text-score-good', C: 'text-score-ok', D: 'text-score-ok', F: 'text-score-miss',
 };
+
+// ─── Singer chip ──────────────────────────────────────────────────────────────
+
+/** One singer, or two overlapping avatars for a duet. */
+function SingerChip({ a, b, fallback }: { a: Participant | null; b: Participant | null; fallback?: string | null }) {
+  if (!a && !b) {
+    return fallback ? <p className="text-xs text-muted-foreground truncate">{fallback}</p> : null;
+  }
+  const main = (a ?? b)!;
+  const c = colorFor(main.color_index);
+  const avatar = (x: Participant) => {
+    const cc = colorFor(x.color_index);
+    return (
+      <span key={x.id} className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[0.5rem] font-bold text-white ${cc.dot}`}>
+        {participantInitial(x.name)}
+      </span>
+    );
+  };
+  return (
+    <span className={`inline-flex items-center gap-1 mt-0.5 text-[0.6875rem] font-medium ${c.text}`}>
+      <span className="flex -space-x-1">{a && avatar(a)}{b && avatar(b)}</span>
+      {a && b ? `${a.name} & ${b.name}` : main.name}
+    </span>
+  );
+}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -180,7 +206,7 @@ export default function PartyQueue() {
     const fetchQueue = async () => {
       const { data } = await supabase
         .from('stage_queue')
-        .select('id, song_title, song_artist, thumbnail_url, singer_name, device_id, position, status, score, rating, assigned_to, participant_id')
+        .select('id, song_title, song_artist, thumbnail_url, singer_name, device_id, position, status, score, rating, assigned_to, participant_id, participant_id_2')
         .eq('stage_id', stageId)
         .order('position', { ascending: true })
         .order('created_at', { ascending: true });
@@ -208,7 +234,10 @@ export default function PartyQueue() {
   // ── Derived ─────────────────────────────────────────────────────────────────
   const singingSong = queue.find(q => q.status === 'singing');
   const queuedSongs = useMemo(() => queue.filter(q => q.status === 'queued'), [queue]);
-  const sungSongs = useMemo(() => queue.filter(q => q.status === 'completed').slice().reverse(), [queue]);
+  const sungSongs = useMemo(
+    () => queue.filter(q => q.status === 'completed' || q.status === 'skipped').slice().reverse(),
+    [queue],
+  );
   const byId = useMemo(() => {
     const m = new Map<string, Participant>();
     participants.forEach(p => m.set(p.id, p));
@@ -308,6 +337,7 @@ export default function PartyQueue() {
       status: 'queued',
       position: nextPosition,
       participant_id: me.id,
+      participant_id_2: null,
       assigned_to: me.name,
     });
 
@@ -526,8 +556,11 @@ export default function PartyQueue() {
             <div className="rounded-xl border border-border overflow-hidden">
               {queuedSongs.map((item, i) => {
                 const p = item.participant_id ? byId.get(item.participant_id) ?? null : null;
-                const c = p ? colorFor(p.color_index) : null;
-                const mine = item.participant_id === me.id || item.device_id === deviceId;
+                const p2 = item.participant_id_2 ? byId.get(item.participant_id_2) ?? null : null;
+                // "mine" covers a duet you're the partner on, not just songs you queued
+                const mine = item.participant_id === me.id
+                  || item.participant_id_2 === me.id
+                  || item.device_id === deviceId;
                 return (
                   <div key={item.id} className={`flex items-center gap-3 p-3 hover:bg-muted/40 transition-colors ${i > 0 ? 'border-t border-border/50' : ''}`}>
                     <div className="relative w-10 h-10 rounded-lg bg-muted shrink-0 overflow-hidden flex items-center justify-center">
@@ -541,14 +574,7 @@ export default function PartyQueue() {
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate">{item.song_title}</p>
                       <p className="text-xs text-muted-foreground truncate">{item.song_artist}</p>
-                      {p && c && (
-                        <span className={`inline-flex items-center gap-1 mt-0.5 text-[0.6875rem] font-medium ${c.text}`}>
-                          <span className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[0.5rem] font-bold text-white ${c.dot}`}>
-                            {participantInitial(p.name)}
-                          </span>
-                          {p.name}
-                        </span>
-                      )}
+                      <SingerChip a={p} b={p2} />
                     </div>
                     {mine && (
                       <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => handleRemove(item.id)}>
@@ -573,9 +599,10 @@ export default function PartyQueue() {
             <div className="rounded-xl border border-border overflow-hidden">
               {sungSongs.map((item, i) => {
                 const p = item.participant_id ? byId.get(item.participant_id) ?? null : null;
-                const c = p ? colorFor(p.color_index) : null;
+                const p2 = item.participant_id_2 ? byId.get(item.participant_id_2) ?? null : null;
+                const skipped = item.status === 'skipped';
                 return (
-                  <div key={item.id} className={`flex items-center gap-3 p-3 ${i > 0 ? 'border-t border-border/50' : ''}`}>
+                  <div key={item.id} className={`flex items-center gap-3 p-3 ${i > 0 ? 'border-t border-border/50' : ''} ${skipped ? 'opacity-60' : ''}`}>
                     <div className="w-10 h-10 rounded-lg bg-muted shrink-0 overflow-hidden flex items-center justify-center">
                       {item.thumbnail_url
                         ? <img src={item.thumbnail_url} alt="" className="w-full h-full object-cover" loading="lazy" />
@@ -583,24 +610,21 @@ export default function PartyQueue() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate">{item.song_title}</p>
-                      {p && c ? (
-                        <span className={`inline-flex items-center gap-1 text-[0.6875rem] font-medium ${c.text}`}>
-                          <span className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[0.5rem] font-bold text-white ${c.dot}`}>
-                            {participantInitial(p.name)}
-                          </span>
-                          {p.name}
-                        </span>
-                      ) : (
-                        <p className="text-xs text-muted-foreground truncate">{item.assigned_to || item.singer_name}</p>
-                      )}
+                      <SingerChip a={p} b={p2} fallback={item.assigned_to || item.singer_name} />
                     </div>
                     <div className="text-right shrink-0">
-                      {item.rating && (
-                        <p className={`text-base font-bold leading-none ${RATING_COLOR[item.rating] ?? 'text-muted-foreground'}`}>
-                          {item.rating}
-                        </p>
+                      {skipped ? (
+                        <span className="text-[0.6875rem] text-muted-foreground border border-border rounded-full px-2 py-0.5">skipped</span>
+                      ) : (
+                        <>
+                          {item.rating && (
+                            <p className={`text-base font-bold leading-none ${RATING_COLOR[item.rating] ?? 'text-muted-foreground'}`}>
+                              {item.rating}
+                            </p>
+                          )}
+                          {item.score !== null && <p className="text-xs font-semibold tabular-nums mt-0.5">{item.score}</p>}
+                        </>
                       )}
-                      {item.score !== null && <p className="text-xs font-semibold tabular-nums mt-0.5">{item.score}</p>}
                     </div>
                   </div>
                 );
