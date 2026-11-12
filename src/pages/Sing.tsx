@@ -1375,7 +1375,7 @@ const Sing = () => {
 
       {/* ── Lyrics ── */}
       <div className="flex-1 flex flex-col items-center justify-center px-4 py-6 overflow-hidden min-h-0">
-        <div className="w-full max-w-4xl flex flex-col items-center gap-4">
+        <div className="w-full max-w-4xl flex flex-col items-center gap-6">
           {lyrics.length > 0 && (
             <div className="flex items-center gap-2 flex-wrap justify-center">
               <button
@@ -1444,8 +1444,8 @@ const Sing = () => {
               return (
                 <div key={actualIndex} className={`text-center transition-all duration-300 w-full ${
                   isCurrent
-                    ? 'text-4xl md:text-5xl font-bold scale-100 opacity-100 leading-tight'
-                    : 'text-2xl md:text-3xl opacity-50 scale-95 leading-tight'
+                    ? 'text-4xl md:text-5xl font-bold scale-100 opacity-100 leading-normal'
+                    : 'text-2xl md:text-3xl opacity-50 scale-95 leading-normal'
                 }`}>
                   {chars.map((char, ci) => (
                     <span key={ci} className={ci < highlighted ? (isPast ? 'text-primary/70' : 'text-primary') : 'text-muted-foreground'}>
