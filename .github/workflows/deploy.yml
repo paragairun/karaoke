@@ -32,6 +32,14 @@ jobs:
         # as local dev, and fails loudly if they ever drift out of sync.
         run: bun install --frozen-lockfile
 
+      # `tsc -b` follows the project references. A bare `tsc --noEmit` checks
+      # nothing here, because the root tsconfig declares "files": [] — which is
+      # how a ReferenceError in CreateParty reached main while every local
+      # typecheck reported clean. Vite does not typecheck either; it strips
+      # types without reading them.
+      - name: Typecheck
+        run: bun run typecheck
+
       - name: Build project
         env:
           VITE_BASE_PATH: /

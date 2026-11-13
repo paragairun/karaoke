@@ -47,12 +47,25 @@
  */
 const FALLBACK_RE = /\P{M}(?:\p{M}|‌|‍\P{M}?)*/gu;
 
+// Intl.Segmenter is ES2022 and this project compiles against lib ES2020, so
+// TypeScript does not know the type exists. Declared here, narrowly, rather
+// than widening the global lib: it keeps the dependency visible at the point
+// of use and does not quietly make every other ES2022 API type-check against
+// a browser baseline we have not verified.
+interface GraphemeSegment { segment: string; index: number; input: string }
+interface GraphemeSegmenter { segment(input: string): Iterable<GraphemeSegment> }
+type SegmenterCtor = new (
+  locales?: string | string[],
+  options?: { granularity?: 'grapheme' | 'word' | 'sentence' },
+) => GraphemeSegmenter;
+
 // Constructed once — Intl.Segmenter is comparatively expensive to build, and
 // this runs for every lyric line on every render while a song plays.
-const segmenter: Intl.Segmenter | null = (() => {
+const segmenter: GraphemeSegmenter | null = (() => {
   try {
-    if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-      return new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    const ctor = (Intl as unknown as { Segmenter?: SegmenterCtor }).Segmenter;
+    if (typeof ctor === 'function') {
+      return new ctor(undefined, { granularity: 'grapheme' });
     }
   } catch {
     // Some older engines expose Intl.Segmenter but throw on construction.

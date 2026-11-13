@@ -454,8 +454,8 @@ export default function Profile() {
         participantNames: names,
       });
 
-      if (!result.ok) {
-        toast({ title: result.error, variant: 'destructive' });
+      if (!result.ok || !result.data) {
+        toast({ title: result.error ?? 'Could not start party', variant: 'destructive' });
         return;
       }
       sessionStorage.setItem('pendingPartyStageId', result.data.stageId);

@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# tsc -b incremental build cache (the typecheck script)
+*.tsbuildinfo
+
 # Environment variables (VITE_* here is a public/publishable key protected by
 # Supabase RLS, not a secret -- but .env should still never be tracked)
 .env

@@ -31,6 +31,10 @@ import { ArrowLeft, Mic, Loader2, Plus, X, Users } from "lucide-react";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+// A roster larger than this is a venue, not a party, and the chip list stops
+// being readable well before it. The code generator that used to live here now
+// lives in src/lib/createParty.ts, shared with "host again".
+const MAX_PARTICIPANTS = 50;
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -82,8 +86,12 @@ export default function CreateParty() {
         participantNames: names,
       });
 
-      if (!result.ok) {
-        toast({ title: result.error, description: 'Please try again', variant: 'destructive' });
+      if (!result.ok || !result.data) {
+        toast({
+          title: result.error ?? 'Could not start party',
+          description: 'Please try again',
+          variant: 'destructive',
+        });
         return;
       }
 

@@ -34,6 +34,19 @@ export interface CreatePartyInput {
   participantNames: string[];
 }
 
+/**
+ * Deliberately one shape with optional fields rather than a
+ * `{ok:true,data} | {ok:false,error}` union. This project compiles with
+ * `strict: false`, and without strictNullChecks TypeScript will not narrow a
+ * union on a boolean literal discriminant — callers got "Property 'error'
+ * does not exist" on the success arm. Check `ok` and `data` together.
+ */
+export interface CreatePartyOutcome {
+  ok: boolean;
+  data?: CreatePartyResult;
+  error?: string;
+}
+
 export interface CreatePartyResult {
   code: string;
   stageId: string;
@@ -49,9 +62,7 @@ export interface CreatePartyResult {
  * a working party over a recoverable problem. The caller gets `rosterWarning`
  * instead and can mention it.
  */
-export async function createParty(
-  input: CreatePartyInput,
-): Promise<{ ok: true; data: CreatePartyResult } | { ok: false; error: string }> {
+export async function createParty(input: CreatePartyInput): Promise<CreatePartyOutcome> {
   const { name, hostUserId, hostName, participantNames } = input;
 
   const trimmedName = name.trim();

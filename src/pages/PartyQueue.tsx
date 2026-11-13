@@ -21,7 +21,7 @@
 //     identity comes from the roster, not from a name typed at join time.
 // =============================================================================
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -78,6 +78,40 @@ const RATING_COLOR: Record<string, string> = {
   B: 'text-score-good', C: 'text-score-ok', D: 'text-score-ok', F: 'text-score-miss',
 };
 
+/**
+ * The signed-in user's own name. Email signup requires a username; Google
+ * sign-in supplies full_name instead, and the email prefix is the last resort
+ * so this never returns empty.
+ */
+function accountDisplayName(user: { user_metadata?: Record<string, unknown>; email?: string | null } | null): string {
+  const meta = user?.user_metadata ?? {};
+  const candidate =
+    (typeof meta.username === 'string' && meta.username) ||
+    (typeof meta.full_name === 'string' && meta.full_name) ||
+    (typeof meta.name === 'string' && meta.name) ||
+    (user?.email ? user.email.split('@')[0] : '');
+  return String(candidate).trim().slice(0, 40) || 'Singer';
+}
+
+/**
+ * Finds the unclaimed roster entry that belongs to this person.
+ *
+ * Hosts type first names ("Rahul"), while accounts carry full ones ("Rahul
+ * Sharma"), so an exact match is tried first and then the account's first name
+ * against the roster entry. Matching the other way round is deliberately not
+ * attempted: it would hand "Rahul Sharma" to an account called just "Rahul",
+ * which is wrong whenever two people share a first name.
+ */
+function matchRosterName(displayName: string, list: Participant[]): Participant | null {
+  const open = list.filter(p => !p.user_id);
+  if (open.length === 0) return null;
+  const full = displayName.trim().toLowerCase();
+  const first = full.split(/\s+/)[0];
+  const norm = (p: Participant) => p.name.trim().toLowerCase();
+  return open.find(p => norm(p) === full)
+      ?? (first ? open.find(p => norm(p) === first) ?? null : null);
+}
+
 // ─── Singer chip ──────────────────────────────────────────────────────────────
 
 /** One singer, or two overlapping avatars for a duet. */
@@ -119,6 +153,12 @@ export default function PartyQueue() {
 
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [me, setMe] = useState<Participant | null>(null);
+  const [joining, setJoining] = useState(false);
+  // Set only when the person asks to choose a different name. While false the
+  // screen never asks who they are — they are signed in, so we already know.
+  const [showPicker, setShowPicker] = useState(false);
+  const showPickerRef = useRef(false);
+  const autoJoinRef = useRef(false);
   const [claiming, setClaiming] = useState<string | null>(null);
   const [ownNameDraft, setOwnNameDraft] = useState('');
   const [addingOwnName, setAddingOwnName] = useState(false);
@@ -137,6 +177,7 @@ export default function PartyQueue() {
 
   const deviceId = getDeviceId();
   const upperCode = (code ?? '').toUpperCase();
+  const displayName = accountDisplayName(user);
 
   // ── Load stage ──────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -171,6 +212,57 @@ export default function PartyQueue() {
   useEffect(() => {
     if (!stageId || !user) return;
 
+    /**
+     * Joins the party as the signed-in user, without asking.
+     *
+     * The screen used to present a name picker to somebody who had just signed
+     * in — their name was sitting in the session the whole time. Now it is only
+     * shown when we genuinely cannot resolve an identity, or when the person
+     * asks to switch.
+     *
+     * Order matters: claim a matching roster name before creating a new one,
+     * so a host who typed "Rahul" gets that entry claimed rather than a
+     * duplicate "Rahul Sharma" appearing beside it.
+     */
+    const autoJoin = async (list: Participant[]) => {
+      setJoining(true);
+      try {
+        // A name this browser claimed before and that is still open.
+        const cachedId = getClaimedParticipantId(upperCode);
+        const cached = cachedId ? list.find(x => x.id === cachedId && !x.user_id) ?? null : null;
+
+        const target = cached ?? matchRosterName(displayName, list);
+        if (target) {
+          const { ok } = await claimParticipant(target.id, user.id, deviceId);
+          if (ok) {
+            setClaimedParticipantId(upperCode, target.id);
+            setMe({ ...target, user_id: user.id, device_id: deviceId });
+            return;
+          }
+          // Someone took it between the read and the write — fall through and
+          // add this person under their own name instead.
+        }
+
+        const { added, error } = await addParticipants(stageId, [displayName], {
+          startIndex: list.length,
+          claimFor: { userId: user.id, deviceId },
+        });
+        if (!error && added.length > 0) {
+          setClaimedParticipantId(upperCode, added[0].id);
+          setMe(added[0]);
+          return;
+        }
+
+        // Could not resolve one — most likely their name is already on the
+        // roster and claimed by somebody else. Ask, rather than guessing.
+        setShowPicker(true);
+        showPickerRef.current = true;
+        setMe(null);
+      } finally {
+        setJoining(false);
+      }
+    };
+
     const load = async () => {
       const list = await fetchParticipants(stageId);
       setParticipants(list);
@@ -183,15 +275,14 @@ export default function PartyQueue() {
         return;
       }
 
-      // Fast path: this browser claimed a row earlier and the account matches.
-      const cachedId = getClaimedParticipantId(upperCode);
-      const cached = cachedId ? list.find(p => p.id === cachedId) : null;
-      if (cached && (cached.user_id === null || cached.user_id === user.id)) {
-        setMe(cached);
-        return;
-      }
+      // They asked to pick a different name, so leave the choice to them.
+      if (showPickerRef.current) { setMe(null); return; }
 
-      setMe(null);
+      // Auto-join runs once. This also fires on every realtime roster change,
+      // and claiming a name is itself a roster change.
+      if (autoJoinRef.current) return;
+      autoJoinRef.current = true;
+      await autoJoin(list);
     };
 
     load();
@@ -200,7 +291,7 @@ export default function PartyQueue() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'stage_participants', filter: `stage_id=eq.${stageId}` }, load)
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [stageId, user, upperCode]);
+  }, [stageId, user, upperCode, displayName, deviceId]);
 
   // ── Realtime queue + party-ended listener ───────────────────────────────────
   useEffect(() => {
@@ -262,6 +353,8 @@ export default function PartyQueue() {
     }
     setClaimedParticipantId(upperCode, p.id);
     setMe({ ...p, user_id: user.id, device_id: deviceId });
+    setShowPicker(false);
+    showPickerRef.current = false;
     toast({ title: `You're in as ${p.name}` });
   }, [user, deviceId, upperCode, stageId, toast]);
 
@@ -274,6 +367,8 @@ export default function PartyQueue() {
     if (!me || !user) return;
     await releaseParticipant(me.id, user.id);
     clearClaimedParticipant(upperCode);
+    setShowPicker(true);
+    showPickerRef.current = true;
     setMe(null);
     if (stageId) setParticipants(await fetchParticipants(stageId));
   }, [me, user, upperCode, stageId]);
@@ -298,6 +393,8 @@ export default function PartyQueue() {
     const row = added[0];
     setClaimedParticipantId(upperCode, row.id);
     setMe(row);
+    setShowPicker(false);
+    showPickerRef.current = false;
     setOwnNameDraft('');
     toast({ title: `You're in as ${row.name}` });
     setParticipants(await fetchParticipants(stageId));
@@ -395,8 +492,23 @@ export default function PartyQueue() {
     );
   }
 
+  // ── Joining ─────────────────────────────────────────────────────────────────
+  // Auto-join is a couple of round trips; show who they are joining as rather
+  // than a bare spinner, so the name is visible before the queue appears.
+  if (!me && joining) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-background gap-3 p-4">
+        <Loader2 className="w-6 h-6 animate-spin text-primary" />
+        <p className="text-sm text-muted-foreground">
+          Joining as <span className="font-medium text-foreground">{displayName}</span>…
+        </p>
+      </div>
+    );
+  }
+
   // ── Identity gate ───────────────────────────────────────────────────────────
-  // Nothing can be queued until we know which singer this phone belongs to.
+  // Only reached when auto-join could not resolve a name, or the person asked
+  // to switch. A signed-in user is never asked who they are by default.
   if (!me) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4">
