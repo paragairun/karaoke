@@ -993,8 +993,12 @@ const Sing = () => {
       // host's one device, so "user is signed in" tells us nothing about
       // who's actually performing right now.
       const isPartyMode = !!partyContext;
+      // In a party the singer is known from the roster (participant_id ->
+      // assigned_to, set when the host hit Play), so it is used directly. It
+      // used to fall behind a typed name, which split that singer into two
+      // rows on the party leaderboard the moment anyone touched the box.
       const displayName = isPartyMode
-        ? (guestName.trim() || partyContext?.singerName || 'Guest')
+        ? (partyContext?.singerName || 'Guest')
         : (user && !user.is_anonymous)
           ? (user.user_metadata?.username || user.user_metadata?.full_name || 'Singer')
           : (guestName.trim() || 'Guest');
@@ -1041,13 +1045,13 @@ const Sing = () => {
 
   // Auto-save on song completion.
   // Signed-in users normally auto-save instantly (their identity is trusted).
-  // But in party mode that trust doesn't apply — the signed-in user is the
-  // HOST, not necessarily who's singing. Give the same 5s grace period as
-  // anonymous users so there's a chance to fix a wrong/missing singer name
-  // before it's locked into the leaderboard.
+  // A party submits immediately too: the singer comes from the roster, so
+  // there is no name to correct, and the grace period only ever existed to
+  // leave room for typing one. Waiting also held up the host screen, which
+  // cannot offer the next song until this row reports completed.
   useEffect(() => {
     if (!showResults || autoSaveTriggeredRef.current) return;
-    if (user && !partyContext) {
+    if (user || partyContext) {
       autoSaveTriggeredRef.current = true;
       submitScoreToLeaderboard();
     } else {
@@ -1231,10 +1235,14 @@ const Sing = () => {
       : "Keep going, you've got this!";
 
   // ── Singer name input ─────────────────────────────────────────────────────
-  // Shows whenever we can't trust the signed-in user's identity as the
-  // singer: either nobody is signed in, OR we're in party mode (host's own
-  // account is irrelevant — everyone sings from the host's one device).
-  const needsNameInput = !user || !!partyContext;
+  // Only for a signed-out singer, where there is genuinely no name to use.
+  //
+  // Party mode used to show it too, on the reasoning that the signed-in user
+  // is the HOST rather than whoever is holding the device. That was right
+  // before parties had a roster. Now the singer is carried on the queue row
+  // and arrives here as partyContext.singerName, so asking again is both
+  // redundant and a way to get a name that disagrees with the roster.
+  const needsNameInput = !user;
   const guestNameInput = needsNameInput && scoreSaveStatus === 'idle' ? (
     <div className="mb-4 flex flex-col items-center gap-1">
       {partyContext && (
@@ -1325,40 +1333,63 @@ const Sing = () => {
             </div>
             <div className="text-center px-6 pb-6">
               {scoreBreakdown}
-              {guestNameInput}
-              {scoreSaveStatus === 'idle' && (
-                <div className="flex gap-3 justify-center mb-4">
-                  <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">
-                    Submit Score
+
+              {/* A party turn ends here: the score is already on its way, the
+                  singer is known, and the only thing left to do is hand the
+                  device to whoever is next. Everything else on this dialog
+                  either asked a question we can answer ourselves or navigated
+                  out of the party.
+
+                  "Again" is deliberately gone in a party: the queue row is
+                  already completed, so re-singing would post a second score
+                  for one turn and leave the host screen a song out of step. */}
+              {partyContext ? (
+                <>
+                  <p className="text-sm text-muted-foreground mb-5">
+                    sung by <span className="font-semibold text-foreground">{partyContext.singerName}</span>
+                  </p>
+                  <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
+                  <Button
+                    className="w-full h-12 mt-4 rounded-full gradient-primary text-primary-foreground text-base font-semibold"
+                    onClick={() => leaveSing()}
+                  >
+                    <Mic className="w-5 h-5 mr-2" /> Back to party
                   </Button>
-                  <Button variant="outline" size="sm" onClick={handleRestart}>
-                    <RotateCcw className="w-4 h-4 mr-1" /> Again
-                  </Button>
-                </div>
-              )}
-              {scoreSaveStatus !== 'idle' && (
-                <div className="flex justify-center mb-4">
-                  <Button variant="outline" size="sm" onClick={handleRestart}>
-                    <RotateCcw className="w-4 h-4 mr-1" /> Again
-                  </Button>
-                </div>
-              )}
-              <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
-              <div className="flex flex-wrap gap-3 justify-center mt-4">
-                <Button variant="outline" size="sm" onClick={() => leaveSing()}>
-                  {partyContext ? (
-                    <><Mic className="w-4 h-4 mr-1" /> Back to party</>
-                  ) : (
-                    <><Home className="w-4 h-4 mr-1" /> Home</>
+                </>
+              ) : (
+                <>
+                  {guestNameInput}
+                  {scoreSaveStatus === 'idle' && (
+                    <div className="flex gap-3 justify-center mb-4">
+                      <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">
+                        Submit Score
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={handleRestart}>
+                        <RotateCcw className="w-4 h-4 mr-1" /> Again
+                      </Button>
+                    </div>
                   )}
-                </Button>
-                <Button variant="outline" size="sm" onClick={handleShareScore}>
-                  <Share2 className="w-4 h-4 mr-1" /> Share
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => navigate('/leaderboard')}>
-                  <Trophy className="w-4 h-4 mr-1" /> Scores
-                </Button>
-              </div>
+                  {scoreSaveStatus !== 'idle' && (
+                    <div className="flex justify-center mb-4">
+                      <Button variant="outline" size="sm" onClick={handleRestart}>
+                        <RotateCcw className="w-4 h-4 mr-1" /> Again
+                      </Button>
+                    </div>
+                  )}
+                  <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
+                  <div className="flex flex-wrap gap-3 justify-center mt-4">
+                    <Button variant="outline" size="sm" onClick={() => leaveSing()}>
+                      <Home className="w-4 h-4 mr-1" /> Home
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={handleShareScore}>
+                      <Share2 className="w-4 h-4 mr-1" /> Share
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => navigate('/leaderboard')}>
+                      <Trophy className="w-4 h-4 mr-1" /> Scores
+                    </Button>
+                  </div>
+                </>
+              )}
             </div>
           </DialogPrimitive.Content>
         </DialogPortal>
@@ -1390,7 +1421,12 @@ const Sing = () => {
               <p className="text-sm text-muted-foreground mb-4">Here's how you're doing so far</p>
               {scoreBreakdown}
               {guestNameInput}
-              {scoreSaveStatus === 'idle' && (
+              {/* Not in a party. These dialogs open mid-song, so submitting
+                  from here would mark the queue row completed while the singer
+                  is still on the page and leave the host a song out of step.
+                  A party banks the score on the way out instead, through the
+                  70%-through rule in leaveSing(). */}
+              {!partyContext && scoreSaveStatus === 'idle' && (
                 <div className="mb-4">
                   <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">Submit Score</Button>
                 </div>
@@ -1427,7 +1463,12 @@ const Sing = () => {
               <p className="text-sm font-semibold mb-4">{checkpointMessage}</p>
               {scoreBreakdown}
               {guestNameInput}
-              {scoreSaveStatus === 'idle' && (
+              {/* Not in a party. These dialogs open mid-song, so submitting
+                  from here would mark the queue row completed while the singer
+                  is still on the page and leave the host a song out of step.
+                  A party banks the score on the way out instead, through the
+                  70%-through rule in leaveSing(). */}
+              {!partyContext && scoreSaveStatus === 'idle' && (
                 <div className="mb-4">
                   <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">Submit Score</Button>
                 </div>
