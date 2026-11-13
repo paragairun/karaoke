@@ -80,7 +80,7 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw } from "lucide-react";
+import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save } from "lucide-react";
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
@@ -1260,6 +1260,33 @@ const Sing = () => {
     </div>
   ) : null;
 
+  // ── Mid-song party actions ────────────────────────────────────────────────
+  // The exit-confirm and pause dialogs both open with playback already paused
+  // (handleBackAttempt pauses the audio; the checkpoint IS a paused state), so
+  // a turn can be banked from here and the device handed on. Both actions are
+  // spelled out rather than left to the back arrow, which is not obviously a
+  // way back to the party.
+  //
+  // Saving marks the queue row completed, which ends the turn as far as the
+  // host screen is concerned. That is the intent here — these dialogs only
+  // appear when the singer is stopping — and resuming afterwards takes a
+  // deliberate tap on play.
+  const partyMidSongActions = partyContext ? (
+    <div className="flex flex-col gap-2 mt-4">
+      {scoreSaveStatus === 'idle' && (
+        <Button
+          onClick={handleManualSubmit}
+          className="w-full h-11 rounded-full gradient-primary text-primary-foreground font-semibold"
+        >
+          <Save className="w-4 h-4 mr-2" /> Save score
+        </Button>
+      )}
+      <Button variant="outline" className="w-full h-11 rounded-full" onClick={() => leaveSing()}>
+        <Mic className="w-4 h-4 mr-2" /> Back to party
+      </Button>
+    </div>
+  ) : null;
+
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className={`${isDark ? 'dark' : ''} h-[100dvh] bg-background flex flex-col overflow-hidden`}>
@@ -1421,17 +1448,15 @@ const Sing = () => {
               <p className="text-sm text-muted-foreground mb-4">Here's how you're doing so far</p>
               {scoreBreakdown}
               {guestNameInput}
-              {/* Not in a party. These dialogs open mid-song, so submitting
-                  from here would mark the queue row completed while the singer
-                  is still on the page and leave the host a song out of step.
-                  A party banks the score on the way out instead, through the
-                  70%-through rule in leaveSing(). */}
+              {/* Solo wording. A party gets partyMidSongActions below instead,
+                  which pairs saving with an explicit way back to the party. */}
               {!partyContext && scoreSaveStatus === 'idle' && (
                 <div className="mb-4">
                   <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">Submit Score</Button>
                 </div>
               )}
               <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
+              {partyMidSongActions}
             </div>
           </DialogPrimitive.Content>
         </DialogPortal>
@@ -1463,17 +1488,15 @@ const Sing = () => {
               <p className="text-sm font-semibold mb-4">{checkpointMessage}</p>
               {scoreBreakdown}
               {guestNameInput}
-              {/* Not in a party. These dialogs open mid-song, so submitting
-                  from here would mark the queue row completed while the singer
-                  is still on the page and leave the host a song out of step.
-                  A party banks the score on the way out instead, through the
-                  70%-through rule in leaveSing(). */}
+              {/* Solo wording. A party gets partyMidSongActions below instead,
+                  which pairs saving with an explicit way back to the party. */}
               {!partyContext && scoreSaveStatus === 'idle' && (
                 <div className="mb-4">
                   <Button onClick={handleManualSubmit} size="sm" className="gradient-primary text-primary-foreground">Submit Score</Button>
                 </div>
               )}
               <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
+              {partyMidSongActions}
             </div>
           </DialogPrimitive.Content>
         </DialogPortal>

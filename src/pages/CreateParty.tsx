@@ -163,7 +163,7 @@ export default function CreateParty() {
               <div>
                 <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Party name</label>
                 <Input
-                  placeholder="e.g. Parag's Birthday Bash"
+                  placeholder="e.g. Musical Nights"
                   value={partyName}
                   onChange={e => setPartyName(e.target.value)}
                   maxLength={60}
