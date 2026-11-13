@@ -905,7 +905,7 @@ export default function Profile() {
                 <div className="text-center py-6">
                   <Users className="w-10 h-10 text-muted-foreground/40 mx-auto mb-3" />
                   <p className="text-sm text-muted-foreground">No parties hosted yet.</p>
-                  <Link to="/create-party"><Button size="sm" className="mt-4 gradient-primary text-primary-foreground">Host a party</Button></Link>
+                  <Link to="/party/host"><Button size="sm" className="mt-4 gradient-primary text-primary-foreground">Host a party</Button></Link>
                 </div>
               ) : pastStages.length === 0 ? (
                 <p className="text-sm text-muted-foreground text-center py-4">No past parties — your active party is above.</p>

@@ -1082,24 +1082,84 @@ const Sing = () => {
   useBackGuard(handleBackAttempt);
   useBeforeUnloadGuard(isMidPerformance);
 
-  const handleLeaveWithScoreCheck = useCallback(() => {
-    if (duration > 0 && currentTime / duration >= 0.7 && !autoSaveTriggeredRef.current) {
-      autoSaveTriggeredRef.current = true;
-      submitScoreToLeaderboard();
-    }
-    pendingConfirmLeaveRef.current?.();
-  }, [duration, currentTime, submitScoreToLeaderboard]);
-
   const handleKeepSinging = useCallback(() => {
     setShowExitConfirm(false);
     if (wasPlayingBeforeExitPromptRef.current && audioRef.current) audioRef.current.play().catch(() => {});
   }, []);
 
+  // ── Leaving the page ────────────────────────────────────────────────────────
+  // A party song is marked 'singing' the moment the host hits Play, and only
+  // ever becomes 'completed' when a score submits successfully. Every other way
+  // out — back button, exit confirm, a failed submit, separation giving up,
+  // closing the tab — used to leave the row stuck on 'singing'. The host screen
+  // renders "On stage now" instead of a Play button whenever such a row exists,
+  // so one abandoned song killed the party for everyone with no way back.
+  //
+  // releasePartySong hands the song back to the queue. The .eq('status',
+  // 'singing') guard makes it atomic and idempotent: a song that already
+  // completed matches nothing, so this can run on any exit path, including
+  // unmount after a successful performance, without dragging a finished song
+  // back into the queue.
+  const partyContextRef = useRef(partyContext);
+  useEffect(() => { partyContextRef.current = partyContext; }, [partyContext]);
+
+  const releasePartySong = useCallback(async () => {
+    const queueId = partyContextRef.current?.queueId;
+    if (!queueId) return;
+    try {
+      await supabase
+        .from('stage_queue')
+        .update({ status: 'queued' })
+        .eq('id', queueId)
+        .eq('status', 'singing');
+    } catch (e) {
+      console.warn('[Party] could not release song back to the queue:', e);
+    }
+  }, []);
+
+  // Where leaving this page goes. A song reached from a party returns to that
+  // party — sending the singer home instead stranded the host, who then had to
+  // find their way back before anyone could sing again.
+  const exitPath = partyContext?.code ? `/party/${partyContext.code}/stage` : '/';
+
+  /**
+   * Leave the page: bank the score if one was earned, hand any unfinished
+   * party song back to the queue, then navigate.
+   *
+   * The 70% rule was previously in a helper that nothing called — it was
+   * orphaned when the exit dialog's Leave button was removed, so singing 90%
+   * of a song and tapping back silently threw the score away. It lives here
+   * now, on the path every exit actually takes.
+   *
+   * Submitting and releasing are both fired without awaiting, and the final
+   * row state is correct in either order: a successful submit writes
+   * 'completed' unconditionally, while the release only touches a row still
+   * marked 'singing'. If the submit fails the release has already put the song
+   * back in the queue, which is what should happen to a song nobody recorded.
+   */
+  const leaveSing = useCallback((destination?: string) => {
+    const target = destination ?? (partyContextRef.current?.code
+      ? `/party/${partyContextRef.current.code}/stage`
+      : '/');
+
+    if (duration > 0 && currentTime / duration >= 0.7 && !autoSaveTriggeredRef.current) {
+      autoSaveTriggeredRef.current = true;
+      void submitScoreToLeaderboard();
+    }
+
+    void releasePartySong();
+    sessionStorage.removeItem('activePartyContext');
+    navigate(target);
+  }, [navigate, releasePartySong, duration, currentTime, submitScoreToLeaderboard]);
+
+  // Safety net for the exits that never call leaveSing: hardware back, a route
+  // change from elsewhere, the tab being torn down.
+  useEffect(() => () => { void releasePartySong(); }, [releasePartySong]);
+
   const handleNextClick = useCallback(() => {
     sessionStorage.removeItem('activePartyContext');
-    if (partyContext?.code) { navigate(`/party/${partyContext.code}/stage`); return; }
-    navigate('/');
-  }, [navigate, partyContext]);
+    navigate(exitPath);
+  }, [navigate, exitPath]);
 
   // ── Share score card ────────────────────────────────────────────────────────
   const rating = getRating(totalScore);
@@ -1208,7 +1268,7 @@ const Sing = () => {
 
       {/* ── Header ── */}
       <header className="glass border-b border-border px-3 py-2 flex items-center gap-2 shrink-0">
-        <Button variant="ghost" size="icon" onClick={() => handleBackAttempt(() => navigate('/'))}>
+        <Button variant="ghost" size="icon" onClick={() => handleBackAttempt(() => leaveSing())}>
           <ArrowLeft className="w-5 h-5" />
         </Button>
         <div className="flex-1 min-w-0">
@@ -1230,7 +1290,7 @@ const Sing = () => {
         startedAt={separationStartedAt}
         failedMessage={!separatedAudio && !isLoadingFromCache ? separationError : null}
         onRetry={handleRetrySeparation}
-        onPickAnother={() => navigate('/')}
+        onPickAnother={() => leaveSing()}
         onFeedback={attempt ? handleLoadingFeedback : undefined}
         onPromptShown={handleFeedbackPromptShown}
         estimatedSeconds={estimateSeparationSeconds({
@@ -1248,7 +1308,7 @@ const Sing = () => {
             {/* Dialog header row: back (left) + title (center) + close (right) */}
             <div className="flex items-center justify-between px-4 pt-4 pb-2">
               <button
-                onClick={() => navigate('/')}
+                onClick={() => leaveSing()}
                 aria-label="Back"
                 className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
               >
@@ -1285,8 +1345,12 @@ const Sing = () => {
               )}
               <SaveStatus status={scoreSaveStatus} onRetry={submitScoreToLeaderboard} />
               <div className="flex flex-wrap gap-3 justify-center mt-4">
-                <Button variant="outline" size="sm" onClick={() => navigate('/')}>
-                  <Home className="w-4 h-4 mr-1" /> Home
+                <Button variant="outline" size="sm" onClick={() => leaveSing()}>
+                  {partyContext ? (
+                    <><Mic className="w-4 h-4 mr-1" /> Back to party</>
+                  ) : (
+                    <><Home className="w-4 h-4 mr-1" /> Home</>
+                  )}
                 </Button>
                 <Button variant="outline" size="sm" onClick={handleShareScore}>
                   <Share2 className="w-4 h-4 mr-1" /> Share
@@ -1307,7 +1371,7 @@ const Sing = () => {
           <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-background shadow-xl max-h-[90dvh] overflow-y-auto data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
             <div className="flex items-center justify-between px-4 pt-4 pb-2">
               <button
-                onClick={() => navigate('/')}
+                onClick={() => leaveSing()}
                 aria-label="Back"
                 className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
               >
@@ -1344,7 +1408,7 @@ const Sing = () => {
           <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-background shadow-xl max-h-[90dvh] overflow-y-auto data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
             <div className="flex items-center justify-between px-4 pt-4 pb-2">
               <button
-                onClick={() => navigate('/')}
+                onClick={() => leaveSing()}
                 aria-label="Back"
                 className="p-2 rounded-full text-muted-foreground hover:bg-muted/50 transition-colors"
               >

@@ -122,6 +122,9 @@ export default function PartyQueue() {
   const [claiming, setClaiming] = useState<string | null>(null);
   const [ownNameDraft, setOwnNameDraft] = useState('');
   const [addingOwnName, setAddingOwnName] = useState(false);
+  const [otherNameDraft, setOtherNameDraft] = useState('');
+  const [addingOther, setAddingOther] = useState(false);
+  const [rosterOpen, setRosterOpen] = useState(false);
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [tab, setTab] = useState<Tab>('queue');
@@ -280,23 +283,43 @@ export default function PartyQueue() {
     const n = ownNameDraft.trim();
     if (!n || !stageId || !user) return;
     setAddingOwnName(true);
-    const { added, error } = await addParticipants(stageId, [n], { startIndex: participants.length });
+    // Inserted already claimed. Inserting unclaimed and claiming afterwards
+    // was refused by RLS (the policy requires user_id = auth.uid()), and it
+    // also left a window for two people to race for the same new name.
+    const { added, error } = await addParticipants(stageId, [n], {
+      startIndex: participants.length,
+      claimFor: { userId: user.id, deviceId },
+    });
     setAddingOwnName(false);
     if (error || added.length === 0) {
       toast({ title: error ?? 'Could not add your name', variant: 'destructive' });
       return;
     }
-    // addParticipants leaves user_id null for non-host names, so claim it now.
     const row = added[0];
-    const { ok } = await claimParticipant(row.id, user.id, deviceId);
-    if (ok) {
-      setClaimedParticipantId(upperCode, row.id);
-      setMe({ ...row, user_id: user.id, device_id: deviceId });
-      setOwnNameDraft('');
-      toast({ title: `You're in as ${row.name}` });
-    }
+    setClaimedParticipantId(upperCode, row.id);
+    setMe(row);
+    setOwnNameDraft('');
+    toast({ title: `You're in as ${row.name}` });
     setParticipants(await fetchParticipants(stageId));
   }, [ownNameDraft, stageId, user, participants.length, deviceId, upperCode, toast]);
+
+  /**
+   * Add somebody else to the party from this phone — a friend in the room who
+   * hasn't joined. Left unclaimed so they can take the name on their own
+   * device. Previously only the host could grow the roster, which meant
+   * passing the host's phone around just to type a name.
+   */
+  const handleAddOtherSinger = useCallback(async () => {
+    const n = otherNameDraft.trim();
+    if (!n || !stageId) return;
+    setAddingOther(true);
+    const { error } = await addParticipants(stageId, [n], { startIndex: participants.length });
+    setAddingOther(false);
+    if (error) { toast({ title: error, variant: 'destructive' }); return; }
+    setOtherNameDraft('');
+    toast({ title: `${n} added`, description: 'They can claim the name on their own phone' });
+    setParticipants(await fetchParticipants(stageId));
+  }, [otherNameDraft, stageId, participants.length, toast]);
 
   // ── Queue actions ───────────────────────────────────────────────────────────
 
@@ -503,10 +526,14 @@ export default function PartyQueue() {
               </button>
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0 text-xs text-muted-foreground">
-            <Users className="w-3.5 h-3.5" />
-            <span className="font-semibold tabular-nums">{participants.length}</span>
-          </div>
+          <button
+            onClick={() => setRosterOpen(true)}
+            className="flex items-center gap-1.5 shrink-0 px-2.5 py-1.5 rounded-full border border-border hover:bg-muted transition-colors"
+            title="Singers in this party"
+          >
+            <Users className="w-3.5 h-3.5 text-muted-foreground" />
+            <span className="text-sm font-semibold tabular-nums">{participants.length}</span>
+          </button>
           <Link to="/"><Button variant="outline" size="sm" className="shrink-0 gap-1"><ArrowLeft className="w-4 h-4" />Leave</Button></Link>
         </div>
       </header>
@@ -656,6 +683,65 @@ export default function PartyQueue() {
           </Button>
         </div>
       </div>
+
+      {/* Roster sheet — anyone in the party can add a singer */}
+      <Dialog open={rosterOpen} onOpenChange={setRosterOpen}>
+        <DialogContent className="max-w-md max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold tracking-widest uppercase text-muted-foreground">
+              Singers ({participants.length})
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <Input
+                placeholder="Add someone to the party"
+                value={otherNameDraft}
+                onChange={e => setOtherNameDraft(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddOtherSinger(); } }}
+                maxLength={40}
+                className="h-11"
+              />
+              <Button
+                onClick={handleAddOtherSinger}
+                disabled={addingOther || !otherNameDraft.trim()}
+                size="icon"
+                className="h-11 w-11 shrink-0 gradient-primary text-primary-foreground"
+              >
+                {addingOther ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              </Button>
+            </div>
+
+            <div className="space-y-1.5">
+              {participants.map(p => {
+                const c = colorFor(p.color_index);
+                return (
+                  <div key={p.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-muted/40">
+                    <span className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0 ${c.dot}`}>
+                      {participantInitial(p.name)}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium truncate">
+                        {p.name}
+                        {p.id === me.id && <span className="text-muted-foreground font-normal"> · you</span>}
+                        {p.is_host && <span className="text-muted-foreground font-normal"> · host</span>}
+                      </p>
+                      <p className={`text-[0.6875rem] ${p.user_id ? 'text-emerald-500' : 'text-muted-foreground'}`}>
+                        {p.user_id ? '● Joined' : '○ Not joined yet'}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <p className="text-[0.6875rem] text-muted-foreground">
+              Anyone you add can claim their name on their own phone. Only the host can remove singers.
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Add song sheet */}
       <Dialog open={addOpen} onOpenChange={setAddOpen}>

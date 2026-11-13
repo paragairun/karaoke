@@ -94,7 +94,20 @@ export async function fetchParticipants(stageId: string): Promise<Participant[]>
 export async function addParticipants(
   stageId: string,
   names: string[],
-  opts: { startIndex?: number; hostUserId?: string | null; hostName?: string | null } = {},
+  opts: {
+    startIndex?: number;
+    hostUserId?: string | null;
+    hostName?: string | null;
+    /**
+     * Insert the rows already claimed by this user/device instead of leaving
+     * them open. Used when somebody adds THEMSELVES from a joined phone: the
+     * "Participants can add themselves" RLS policy requires user_id =
+     * auth.uid(), so inserting unclaimed and claiming afterwards was refused
+     * outright. Claiming inline also closes the window where two people could
+     * race for the same newly added name.
+     */
+    claimFor?: { userId: string; deviceId: string } | null;
+  } = {},
 ): Promise<{ added: Participant[]; error: string | null }> {
   const startIndex = opts.startIndex ?? 0;
   const seen = new Set<string>();
@@ -106,17 +119,19 @@ export async function addParticipants(
       seen.add(key);
       return true;
     })
-    .map((name, i) => ({
-      stage_id: stageId,
-      name,
-      color_index: (startIndex + i) % PARTICIPANT_COLORS.length,
-      // The entry whose name matches the host's own display name is marked
-      // is_host and pre-claimed, so the host device never has to claim a name.
-      is_host: !!opts.hostName && name.toLowerCase() === opts.hostName.trim().toLowerCase(),
-      user_id: (!!opts.hostName && name.toLowerCase() === opts.hostName.trim().toLowerCase())
-        ? (opts.hostUserId ?? null)
-        : null,
-    }));
+    .map((name, i) => {
+      // The entry matching the host's own display name is marked is_host and
+      // pre-claimed, so the host device never has to claim a name.
+      const isHost = !!opts.hostName && name.toLowerCase() === opts.hostName.trim().toLowerCase();
+      return {
+        stage_id: stageId,
+        name,
+        color_index: (startIndex + i) % PARTICIPANT_COLORS.length,
+        is_host: isHost,
+        user_id: isHost ? (opts.hostUserId ?? null) : (opts.claimFor?.userId ?? null),
+        device_id: isHost ? null : (opts.claimFor?.deviceId ?? null),
+      };
+    });
 
   if (rows.length === 0) return { added: [], error: null };
 

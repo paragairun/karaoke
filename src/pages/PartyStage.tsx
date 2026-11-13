@@ -44,7 +44,7 @@ import { drawRecap, shareRecap, standingsFor, type RecapSong } from "@/lib/party
 import {
   ArrowLeft, Copy, Check, Play, X, Music, Loader2, Mic, Share2, HelpCircle,
   Search, Plus, Users, ChevronUp, Trophy, UserPlus, Trash2, QrCode,
-  Shuffle, SkipForward, UserPlus2,
+  Shuffle, SkipForward, UserPlus2, RotateCcw,
 } from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -465,6 +465,24 @@ export default function PartyStage() {
     toast({ title: 'Skipped', description: item.song_title });
   }, [toast]);
 
+  /**
+   * Puts the song currently on stage back at the front of the queue.
+   *
+   * The singing device normally releases its own song when the singer leaves,
+   * but it cannot if the tab was closed, the phone died, or it went offline
+   * mid-song. Without a control here the party would be stuck showing "On
+   * stage now" with no Play button and no way forward, so the host always
+   * needs a way to take the stage back.
+   */
+  const handleReclaim = useCallback(async (item: QueueItem) => {
+    const { error } = await supabase
+      .from('stage_queue')
+      .update({ status: 'queued' })
+      .eq('id', item.id);
+    if (error) { toast({ title: 'Could not return the song to the queue', variant: 'destructive' }); return; }
+    toast({ title: 'Back in the queue', description: item.song_title });
+  }, [toast]);
+
   const handleMoveUp = useCallback(async (item: QueueItem) => {
     const idx = queuedSongs.findIndex(q => q.id === item.id);
     if (idx <= 0) return;
@@ -687,6 +705,20 @@ export default function PartyStage() {
                 p2={singingSong.participant_id_2 ? byId.get(singingSong.participant_id_2) ?? null : null}
               />
             </div>
+            {/* Escape hatch: if the singing device never came back — closed tab,
+                dead battery, lost signal — this is the only way the party moves
+                on, so it is always available rather than hidden behind a timer. */}
+            <div className="flex gap-2 mt-3 pt-3 border-t border-border/60">
+              <Button variant="outline" size="sm" className="flex-1 h-9" onClick={() => handleReclaim(singingSong)}>
+                <RotateCcw className="w-3.5 h-3.5 mr-1.5" /> Back to queue
+              </Button>
+              <Button variant="outline" size="sm" className="flex-1 h-9" onClick={() => handleSkip(singingSong)}>
+                <SkipForward className="w-3.5 h-3.5 mr-1.5" /> Skip
+              </Button>
+            </div>
+            <p className="text-[0.6875rem] text-muted-foreground mt-2">
+              Nobody singing? Put it back or skip it to free the stage.
+            </p>
           </div>
         ) : queuedSongs.length > 0 ? (
           <div className="rounded-2xl border-2 border-primary bg-card p-4 flex items-center justify-between gap-4">
