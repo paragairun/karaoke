@@ -30,6 +30,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useTheme } from '@/hooks/useTheme';
 import { Mic, Loader2, Sun, Moon } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
+import { initNativeGoogle, signInWithNativeGoogle } from '@/lib/native';
 
 // ─── Validation ───────────────────────────────────────────────────────────────
 
@@ -56,16 +57,26 @@ export default function Auth() {
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
 
-  // Google OAuth doesn't work correctly inside the Android app's embedded
-  // WebView -- Google actively blocks sign-in flows running inside
-  // embedded WebViews (the "disallowed_useragent" error) as a security
-  // policy, regardless of what redirectTo is set to. Hiding the button
-  // when running natively avoids shipping a button that always fails.
-  // Email/password sign-in is unaffected and works identically in the app.
-  // TODO: proper native Google Sign-In would need @capacitor/browser (open
-  // OAuth in the system browser via Custom Tabs) + a deep link/App Link
-  // back into the app -- worth adding once basic app distribution is live.
+  // Google blocks OAuth started inside an embedded WebView (the
+  // "disallowed_useragent" error), so the browser flow below cannot work in
+  // the Android app no matter what redirectTo says. The app used to hide the
+  // button for that reason; it now signs in through the native Google SDK
+  // instead and exchanges the ID token with Supabase (see lib/native.ts).
+  //
+  // nativeGoogleReady stays false when the installed APK predates that plugin
+  // or the client ID has not been configured — the app loads this JavaScript
+  // live from the web, so it can be newer than the shell running it. In that
+  // case the button stays hidden rather than failing on tap, and email
+  // sign-in is unaffected either way.
   const isNative = Capacitor.isNativePlatform();
+  const [nativeGoogleReady, setNativeGoogleReady] = useState(false);
+
+  useEffect(() => {
+    if (!isNative) return;
+    let cancelled = false;
+    initNativeGoogle().then(ready => { if (!cancelled) setNativeGoogleReady(ready); });
+    return () => { cancelled = true; };
+  }, [isNative]);
 
   // Persist redirect destination across Google OAuth (location.state
   // doesn't survive the full-page navigation to Google and back)
@@ -125,6 +136,17 @@ export default function Auth() {
 
   const handleGoogle = async () => {
     setIsSubmitting(true);
+
+    // In the app: native account picker, then hand the ID token to Supabase.
+    // No browser leaves the app and there is nothing to redirect back from.
+    if (isNative && nativeGoogleReady) {
+      const { ok, error } = await signInWithNativeGoogle();
+      setIsSubmitting(false);
+      // A dismissed picker returns ok:false with no error — say nothing.
+      if (!ok && error) toast({ title: 'Google sign in failed', description: error, variant: 'destructive' });
+      return;
+    }
+
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -178,8 +200,9 @@ export default function Auth() {
             ))}
           </div>
 
-          {/* Google -- hidden inside the Android app, see isNative comment above */}
-          {!isNative && (
+          {/* Shown on the web always, and in the app once the native SDK
+              reports ready — see the isNative comment above. */}
+          {(!isNative || nativeGoogleReady) && (
             <>
               <Button variant="outline" className="w-full" onClick={handleGoogle} disabled={isSubmitting}>
                 <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24">

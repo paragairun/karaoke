@@ -1,0 +1,214 @@
+// =============================================================================
+// native.ts — Android app capabilities
+// =============================================================================
+// CHANGELOG
+// v1 — NEW.
+//
+// WHY THIS EXISTS
+// ---------------
+// The Android app is not a separate build of this site. capacitor.config.ts
+// sets server.url to https://karaokeparty.in, so the APK is a WebView that
+// loads whatever is currently deployed. Every feature ships to the app the
+// moment it ships to the web — there is nothing to port.
+//
+// What the app does NOT get for free is the handful of browser APIs that
+// Android's WebView withholds:
+//
+//   Google sign-in  Google returns 403 disallowed_useragent for OAuth started
+//                   inside an embedded WebView. This is policy, not a bug, and
+//                   no web-side change fixes it. Spoofing the user agent gets
+//                   around it today and gets the app blocked later, so the app
+//                   signs in through the native Google SDK instead and hands
+//                   the resulting ID token to Supabase.
+//
+//   navigator.share Absent in Android WebView — which is why @capacitor/share
+//                   exists at all. Without it the recap and stats cards fall
+//                   back to copying a line of text, losing the image.
+//
+// THE RULE THAT SHAPES THIS FILE
+// ------------------------------
+// The web bundle updates instantly; the native half is frozen in whatever APK
+// the person installed. So a visitor can be running today's JavaScript against
+// an APK built before these plugins existed, where the native implementations
+// simply are not there. Every call below therefore treats "the plugin is
+// missing" as an ordinary outcome rather than an error: imports are dynamic,
+// results are capability-checked, and callers get a boolean instead of an
+// exception. Nothing here may throw into a page that works fine on the web.
+// =============================================================================
+
+import { supabase } from '@/integrations/supabase/client';
+
+// ─── Google OAuth web client ID ──────────────────────────────────────────────
+// PUBLIC value — it appears in every OAuth URL — so it is hardcoded, matching
+// the Supabase keys in integrations/supabase/client.ts and for the same
+// reason: import.meta.env is empty in this project's production build.
+//
+// It must be the **Web application** client ID from Google Cloud Console, the
+// same one the Supabase Google provider is configured with, NOT the Android
+// client ID. The Android client exists only so Google can verify the app's
+// package name and signing certificate; the ID token still comes back with
+// the web client as its audience, which is what Supabase validates.
+//
+// Until this is filled in, the app hides the Google button rather than showing
+// one that cannot work. Email sign-in is unaffected.
+export const GOOGLE_WEB_CLIENT_ID = '';
+
+// ─── Platform ────────────────────────────────────────────────────────────────
+
+/** True inside the Capacitor Android/iOS shell; false in any browser. */
+export function isNativeApp(): boolean {
+  try {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    return typeof cap?.isNativePlatform === 'function' ? cap.isNativePlatform() : false;
+  } catch {
+    return false;
+  }
+}
+
+// ─── Google sign-in ──────────────────────────────────────────────────────────
+
+type GoogleState = 'unknown' | 'ready' | 'unavailable';
+let googleState: GoogleState = 'unknown';
+let googleInitPromise: Promise<boolean> | null = null;
+
+/**
+ * Prepares native Google sign-in. Returns false — without throwing — when the
+ * app is a browser, the client ID has not been set, or the installed APK has
+ * no native implementation of the plugin.
+ *
+ * Safe to call repeatedly; the work happens once.
+ */
+export async function initNativeGoogle(): Promise<boolean> {
+  if (!isNativeApp() || !GOOGLE_WEB_CLIENT_ID) return false;
+  if (googleState === 'ready') return true;
+  if (googleState === 'unavailable') return false;
+  if (googleInitPromise) return googleInitPromise;
+
+  googleInitPromise = (async () => {
+    try {
+      const { SocialLogin } = await import('@capgo/capacitor-social-login');
+      await SocialLogin.initialize({ google: { webClientId: GOOGLE_WEB_CLIENT_ID } });
+      googleState = 'ready';
+      return true;
+    } catch (e) {
+      // An APK older than this plugin lands here. Expected, not a failure.
+      console.info('[native] Google sign-in unavailable on this build:', e);
+      googleState = 'unavailable';
+      return false;
+    }
+  })();
+
+  return googleInitPromise;
+}
+
+/**
+ * Signs in through the native Google account picker and exchanges the ID token
+ * for a Supabase session.
+ *
+ * Supabase validates the token's audience against the Google client ID
+ * configured for the project, which is why the plugin is initialised with the
+ * WEB client ID above — the native picker still mints a token for that
+ * audience once the Android client is registered.
+ */
+export async function signInWithNativeGoogle(): Promise<{ ok: boolean; error?: string }> {
+  const ready = await initNativeGoogle();
+  if (!ready) return { ok: false, error: 'Google sign-in is not available in this version of the app' };
+
+  try {
+    const { SocialLogin } = await import('@capgo/capacitor-social-login');
+    const res = await SocialLogin.login({ provider: 'google', options: { scopes: ['email', 'profile'] } });
+
+    // GoogleLoginResponse is a union: the "online" shape carries idToken, the
+    // "offline" one returns only a serverAuthCode and is no use to Supabase.
+    // Narrow on the property rather than asserting, so a future change to the
+    // plugin's shape surfaces at the typecheck instead of at runtime.
+    const result = res.result;
+    const idToken = 'idToken' in result ? result.idToken : null;
+
+    if (!idToken) {
+      return {
+        ok: false,
+        error: 'Google did not return a sign-in token. Check the app’s Google client setup.',
+      };
+    }
+
+    const { error } = await supabase.auth.signInWithIdToken({ provider: 'google', token: idToken });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    // The picker closing is a choice, not a fault.
+    if (/cancel|closed|12501|user_cancel/i.test(msg)) return { ok: false };
+    console.warn('[native] Google sign-in failed:', e);
+    return { ok: false, error: 'Google sign-in failed. Try email instead.' };
+  }
+}
+
+// ─── Sharing ─────────────────────────────────────────────────────────────────
+
+/** Strips the `data:image/png;base64,` prefix that Share/Filesystem reject. */
+function base64Of(dataUrl: string): string {
+  const comma = dataUrl.indexOf(',');
+  return comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+}
+
+/**
+ * Shares a PNG through Android's share sheet.
+ *
+ * @capacitor/share can only attach files by URI, so the image is written to
+ * the cache directory first. Cache is deliberate: Android reclaims it, and a
+ * share card is worth nothing once it has been sent.
+ *
+ * Returns false when sharing is not available — the caller then falls back to
+ * whatever it does on the web.
+ */
+export async function shareImageNative(
+  dataUrl: string,
+  fileName: string,
+  text: string,
+  title: string,
+): Promise<boolean> {
+  if (!isNativeApp()) return false;
+
+  try {
+    const [{ Share }, { Filesystem, Directory }] = await Promise.all([
+      import('@capacitor/share'),
+      import('@capacitor/filesystem'),
+    ]);
+
+    const canShare = await Share.canShare().catch(() => ({ value: false }));
+    if (!canShare?.value) return false;
+
+    const written = await Filesystem.writeFile({
+      path: fileName,
+      data: base64Of(dataUrl),
+      directory: Directory.Cache,
+    });
+
+    await Share.share({ title, text, files: [written.uri] });
+    return true;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    // Dismissing the share sheet is not a failure worth falling back on.
+    if (/cancel|abort/i.test(msg)) return true;
+    console.info('[native] image share unavailable, falling back to web:', e);
+    return false;
+  }
+}
+
+/** Shares plain text natively. Returns false if the app cannot. */
+export async function shareTextNative(text: string, title: string, url?: string): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const { Share } = await import('@capacitor/share');
+    const canShare = await Share.canShare().catch(() => ({ value: false }));
+    if (!canShare?.value) return false;
+    await Share.share({ title, text, url });
+    return true;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/cancel|abort/i.test(msg)) return true;
+    console.info('[native] text share unavailable, falling back to web:', e);
+    return false;
+  }
+}

@@ -34,6 +34,7 @@ import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { createParty, rosterNamesOf } from '@/lib/createParty';
+import { shareImageNative } from '@/lib/native';
 import { useToast } from '@/hooks/use-toast';
 import {
   ArrowLeft, Mic, Loader2, User, Lock, Save, X,
@@ -605,9 +606,18 @@ export default function Profile() {
         ctx.fillText(`Global rank #${myRank}`, 60, H - 50);
       }
 
+      const text = `I've sung ${scores.length} songs on KaraokeParty! My best score is ${bestScore ?? '—'}. Can you beat it? karaokeparty.in`;
+
+      // The Android WebView has no navigator.share; the app uses the native
+      // share sheet instead and falls through to the web paths otherwise.
+      if (await shareImageNative(canvas.toDataURL('image/png'), 'karaokeparty-stats.png', text, 'My KaraokeParty Stats')) {
+        setHasShared(true);
+        try { localStorage.setItem(`kp_shared_${user.id}`, '1'); } catch {}
+        return;
+      }
+
       const blob: Blob = await new Promise(res => canvas.toBlob(b => res(b!), 'image/png'));
       const file = new File([blob], 'karaokeparty-stats.png', { type: 'image/png' });
-      const text = `I've sung ${scores.length} songs on KaraokeParty! My best score is ${bestScore ?? '—'}. Can you beat it? karaokeparty.in`;
       let shared = false;
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], title: 'My KaraokeParty Stats', text });

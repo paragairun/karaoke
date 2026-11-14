@@ -11,6 +11,7 @@
 // =============================================================================
 
 import { type Participant, participantInitial } from './partyParticipants';
+import { shareImageNative } from './native';
 
 export interface RecapSong {
   song_title: string;
@@ -241,6 +242,17 @@ export async function shareRecap(
     ? `${input.partyName} — ${completed} songs, ${standings.length} singers. ` +
       `${standings[0].participant.name} took it with ${standings[0].best}. karaokeparty.in`
     : `${input.partyName} on KaraokeParty. karaokeparty.in`;
+
+  // Android's WebView has no navigator.share, so the app routes through the
+  // native share sheet. Falls through to the web paths below when that is not
+  // available — an older APK, or any browser.
+  const sharedNatively = await shareImageNative(
+    canvas.toDataURL('image/png'),
+    'karaokeparty-recap.png',
+    text,
+    input.partyName,
+  );
+  if (sharedNatively) return { ok: true, method: 'share' };
 
   const blob: Blob | null = await new Promise(res => canvas.toBlob(b => res(b), 'image/png'));
 

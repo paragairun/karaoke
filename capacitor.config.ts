@@ -43,6 +43,26 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: false,
   },
+  plugins: {
+    SocialLogin: {
+      // This app signs in with Google only. The plugin enables every provider
+      // by default, which pulls the Facebook, Apple and Twitter SDKs into the
+      // APK — dead weight, and com.facebook.* classes in particular get picked
+      // up by privacy scanners and invite questions during Play review for an
+      // app that never touches Facebook.
+      //
+      // false = compileOnly: the classes compile but are not packaged. Set
+      // here rather than in android/gradle.properties, because the plugin's
+      // sync script reads this config and regenerates its own gradle
+      // properties from it on every `cap sync`.
+      providers: {
+        google: true,
+        facebook: false,
+        apple: false,
+        twitter: false,
+      },
+    },
+  },
 };
 
 export default config;
