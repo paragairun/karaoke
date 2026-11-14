@@ -49,9 +49,10 @@ import { supabase } from '@/integrations/supabase/client';
 // package name and signing certificate; the ID token still comes back with
 // the web client as its audience, which is what Supabase validates.
 //
-// Until this is filled in, the app hides the Google button rather than showing
+// If this is ever blank, the app hides the Google button rather than showing
 // one that cannot work. Email sign-in is unaffected.
-export const GOOGLE_WEB_CLIENT_ID = '';
+export const GOOGLE_WEB_CLIENT_ID =
+  '427181508916-as3k32d9rc565lqvb7v00bptc14sd9va.apps.googleusercontent.com';
 
 // ─── Platform ────────────────────────────────────────────────────────────────
 
