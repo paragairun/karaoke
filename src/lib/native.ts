@@ -51,8 +51,12 @@ import { supabase } from '@/integrations/supabase/client';
 //
 // If this is ever blank, the app hides the Google button rather than showing
 // one that cannot work. Email sign-in is unaffected.
+// Project 836299161266. The Android OAuth client for in.karaokeparty.app must
+// live in this same project — Google matches the calling app against clients
+// in the project that owns this ID, so one created elsewhere is refused before
+// a picker ever appears, however correct it looks on its own.
 export const GOOGLE_WEB_CLIENT_ID =
-  '427181508916-as3k32d9rc565lqvb7v00bptc14sd9va.apps.googleusercontent.com';
+  '836299161266-g1345h26crvhc5t2nrfst5oraa3ms8so.apps.googleusercontent.com';
 
 // ─── Platform ────────────────────────────────────────────────────────────────
 
