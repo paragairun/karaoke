@@ -138,8 +138,28 @@ export async function signInWithNativeGoogle(): Promise<{ ok: boolean; error?: s
     return { ok: true };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+
     // The picker closing is a choice, not a fault.
     if (/cancel|closed|12501|user_cancel/i.test(msg)) return { ok: false };
+
+    // Google refuses before showing a picker when it cannot match the calling
+    // app to a registered Android OAuth client: right package, right SHA-1,
+    // and — the one that is easy to miss — the SAME Google Cloud project as
+    // the web client ID above. An Android client created in a different
+    // project fails here no matter how correct it looks on its own.
+    //
+    // Surfaces as DEVELOPER_ERROR / 10 with Google Sign-In, or 28444 / 16
+    // through Credential Manager. Filter Logcat on GoogleProvider to see the
+    // package, SHA-1 and client ID Google actually received.
+    if (/developer_error|\b10\b|28444|\b16\b|audience|invalid_client/i.test(msg)) {
+      console.warn(
+        '[native] Google rejected the app before sign-in. Check that an Android OAuth ' +
+        'client exists for this package and signing certificate, in the same Google Cloud ' +
+        'project as GOOGLE_WEB_CLIENT_ID. Raw error:', e,
+      );
+      return { ok: false, error: 'Google sign-in is not set up for this app build yet. Use email for now.' };
+    }
+
     console.warn('[native] Google sign-in failed:', e);
     return { ok: false, error: 'Google sign-in failed. Try email instead.' };
   }
