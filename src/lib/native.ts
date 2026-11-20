@@ -121,7 +121,19 @@ export async function signInWithNativeGoogle(): Promise<{ ok: boolean; error?: s
 
   try {
     const { SocialLogin } = await import('@capgo/capacitor-social-login');
-    const res = await SocialLogin.login({ provider: 'google', options: { scopes: ['email', 'profile'] } });
+
+    // No `scopes` here, deliberately. The plugin's Android provider already
+    // requests openid, userinfo.email and userinfo.profile on every login
+    // (GoogleProvider.java, "Add default scopes"), so asking for email and
+    // profile added nothing — but passing ANY scopes array trips the guard on
+    // the next line of that file, which rejects the call outright unless
+    // MainActivity implements ModifiedMainActivityForSocialLoginPlugin. Ours
+    // extends BridgeActivity, so every sign-in failed after the account
+    // picker with "You CANNOT use scopes without modifying the main activity".
+    //
+    // The ID token carries email and name regardless, which is all Supabase
+    // needs. Only add scopes back alongside that MainActivity change.
+    const res = await SocialLogin.login({ provider: 'google', options: {} });
 
     // GoogleLoginResponse is a union: the "online" shape carries idToken, the
     // "offline" one returns only a serverAuthCode and is no use to Supabase.
@@ -162,6 +174,16 @@ export async function signInWithNativeGoogle(): Promise<{ ok: boolean; error?: s
         'project as GOOGLE_WEB_CLIENT_ID. Raw error:', e,
       );
       return { ok: false, error: 'Google sign-in is not set up for this app build yet. Use email for now.' };
+    }
+
+    // The plugin rejects with a plain-English reason for the things a caller
+    // got wrong (scopes without a modified MainActivity, offline mode without
+    // a server client ID). Those used to vanish behind a generic message and
+    // cost a build cycle to find, so pass the reason through — these strings
+    // describe a misuse of the API, not anything about the person.
+    if (/CANNOT use scopes|main activity|not implemented|server client/i.test(msg)) {
+      console.warn('[native] Google plugin rejected the call:', e);
+      return { ok: false, error: `Google sign-in misconfigured: ${msg}` };
     }
 
     console.warn('[native] Google sign-in failed:', e);
