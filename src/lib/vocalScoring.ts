@@ -49,7 +49,40 @@ export const VOICE_MIN_LEVEL = 0.018;      // absolute floor on the threshold (v
 export const VOICE_FLOOR_RATIO = 4;        // must be 4x (12 dB) above the room's noise floor; the
                                            // clarity check below rejects noise, so 20 dB isn't needed
                                            // (20 dB muted real singers ~16 dB above a humming room)
-export const VOICE_MIN_CLARITY = 0.75;     // (assumption) YIN clarity needed to count as singing;
+/**
+ * Voice threshold while the backing track is bleeding into the mic.
+ *
+ * VOICE_FLOOR_RATIO's 4x (12 dB) is the margin that separates a voice from a
+ * quiet room's hiss. It is the wrong question entirely once the "floor" is the
+ * music itself: a singer 12 dB above their own backing track would have to be
+ * shouting, so the threshold sits above every note they sing and the score
+ * stays at zero. That is the failure this constant exists to prevent.
+ *
+ * 1.6x is about +4 dB — enough to tell "singer plus music" from "music alone"
+ * at a phone held near the mouth, where the voice arrives far closer than a
+ * speaker across the room does, without demanding a shout.
+ *
+ * Only ever applied when the intro probe has MEASURED bleed (see micProbe.ts).
+ * In a quiet room it would drop the threshold to VOICE_MIN_LEVEL and let room
+ * noise score, which is exactly what VOICE_FLOOR_RATIO is there to stop.
+ */
+export const BLEED_VOICE_RATIO = 1.6;
+
+export const VOICE_MIN_CLARITY = 0.75;
+
+/**
+ * Clarity needed to count as singing while the backing track is in the mic.
+ *
+ * YIN clarity measures how periodic a frame is. A sung note stays the dominant
+ * periodic component at a close mic, but music mixed in on top of it adds
+ * aperiodic energy that drags the measured clarity down without the voice
+ * being any less present. Holding out for 0.75 in that condition rejects real
+ * singing.
+ *
+ * Gated on measured bleed for the same reason as BLEED_VOICE_RATIO: relaxing
+ * it in a quiet room would let aperiodic noise through as a pitch.
+ */
+export const BLEED_MIN_CLARITY = 0.6;     // (assumption) YIN clarity needed to count as singing;
                                            // noise/typing/clicks are aperiodic and fall below it
 
 export const SCORE_WEIGHTS = { accuracy: 0.5, flow: 0.25, expression: 0.25 } as const;
@@ -251,8 +284,23 @@ export class NoiseFloorTracker {
   private levels: number[] = [];
   private cached = 0;
   private lastCompute = -Infinity;
+  private bleeding = false;
 
-  reset(): void { this.times = []; this.levels = []; this.cached = 0; this.lastCompute = -Infinity; }
+  reset(): void {
+    this.times = []; this.levels = []; this.cached = 0; this.lastCompute = -Infinity;
+    this.bleeding = false;
+  }
+
+  /**
+   * Switches the threshold rule to the one that works when the backing track
+   * is in the capture — see BLEED_VOICE_RATIO.
+   *
+   * Set from the intro probe's measurement, never guessed. Survives until the
+   * next reset, which is the next song.
+   */
+  setBleeding(on: boolean): void { this.bleeding = on; }
+
+  get isBleeding(): boolean { return this.bleeding; }
 
   update(level: number, t: number): void {
     if (!Number.isFinite(level)) return;
@@ -272,7 +320,13 @@ export class NoiseFloorTracker {
   get floor(): number { return this.cached; }
 
   get voiceThreshold(): number {
-    return Math.max(VOICE_MIN_LEVEL, this.cached * VOICE_FLOOR_RATIO);
+    const ratio = this.bleeding ? BLEED_VOICE_RATIO : VOICE_FLOOR_RATIO;
+    return Math.max(VOICE_MIN_LEVEL, this.cached * ratio);
+  }
+
+  /** Clarity a frame needs to count as a pitch, given the current conditions. */
+  get minClarity(): number {
+    return this.bleeding ? BLEED_MIN_CLARITY : VOICE_MIN_CLARITY;
   }
 }
 

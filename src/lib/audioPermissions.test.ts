@@ -4,6 +4,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   requestMicrophone,
   warmMicPermission,
+  reopenMicPlain,
   reopenMicWithEchoCancellation,
   releaseMicStream,
 } from './audioPermissions';
@@ -81,6 +82,21 @@ describe('capture constraints', () => {
     releaseMicStream();
     await reopenMicWithEchoCancellation();
     expect(lastAudioConstraints()).toMatchObject({ autoGainControl: false });
+  });
+
+  it('reopens on the Bluetooth-friendly path, with no device pinned', async () => {
+    // The first answer to a silent capture. requestMicrophone pins an input
+    // when it moves off a Bluetooth device's own mic, and that pinned device
+    // is itself a suspect — so this lets Chrome choose again on the same
+    // constraints, which costs the speaker nothing.
+    await reopenMicPlain();
+
+    expect(lastAudioConstraints()).toMatchObject({
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    });
+    expect(lastAudioConstraints()).not.toHaveProperty('deviceId');
   });
 
   it('asks for echo cancellation only on the deliberate fallback', async () => {

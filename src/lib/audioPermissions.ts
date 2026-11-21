@@ -150,14 +150,36 @@ export function releaseMicStream(): void {
 }
 
 /**
+ * Re-opens the microphone on the A2DP-safe path, with NO device pinned.
+ *
+ * The first remedy for a capture that produced no signal at all. requestMicrophone
+ * pins a specific input when it moves capture off a Bluetooth device's own
+ * microphone, and that pinned device is itself a candidate for the silence —
+ * enumerateDevices on Android hands out IDs that open without error and then
+ * deliver nothing. Letting Chrome choose again, on the same Bluetooth-friendly
+ * constraints, costs nothing and keeps the speaker.
+ */
+export async function reopenMicPlain(): Promise<MediaStream> {
+  releaseMicStream();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: A2DP_SAFE_AUDIO });
+  liveMicStream = stream;
+  console.log('[audio] Mic reopened, no device pinned:', stream.getAudioTracks()[0]?.label);
+  return stream;
+}
+
+/**
  * Re-opens the microphone with echo cancellation on, replacing whatever is
  * running. The caller rewires its analyser graph to the returned stream.
  *
- * This is the probe's remedy, and it is deliberately one-way: once a song has
- * fallen back there is no automatic return to the A2DP-safe capture, because
- * the condition that caused it — a loud speaker in this room — does not go
- * away mid-song, and a microphone that reopens twice is worse than one that
- * reopens once. The next song starts fresh.
+ * THE LAST RESORT, and it has a real cost: Android gives up A2DP the moment
+ * this capture opens, so the backing track leaves the Bluetooth speaker. It is
+ * reached only when the A2DP-safe capture has twice produced no signal at all
+ * — a mic that hears nothing scores nothing, so there is nothing left to
+ * protect by then.
+ *
+ * A loud room is NOT a reason to come here. The scorer adapts to bleed instead
+ * (see BLEED_VOICE_RATIO), because taking the speaker away to fix scoring
+ * trades away the thing the singer actually asked for.
  */
 export async function reopenMicWithEchoCancellation(): Promise<MediaStream> {
   releaseMicStream();

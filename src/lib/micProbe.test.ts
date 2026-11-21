@@ -182,6 +182,48 @@ describe('MicProbe.close', () => {
   });
 });
 
+describe('MicProbe silence-only mode', () => {
+  // Used when re-judging a capture that was reopened after a silent one. The
+  // singer may have started by then, so a level reading cannot tell their
+  // voice from the speaker — but silence is still unambiguous.
+
+  it('still catches a dead stream', () => {
+    const probe = new MicProbe();
+    probe.reset(true);
+    const { report } = feed(probe, 0, ENOUGH);
+
+    expect(report.verdict).toBe('dead');
+  });
+
+  it('never reports bleed, however loud the capture', () => {
+    // Without this, a singer in full voice measures as bleed and the app
+    // "fixes" a capture that is working perfectly.
+    const probe = new MicProbe();
+    probe.reset(true);
+    const { report } = feed(probe, MAX_WORKABLE_FLOOR * 20, ENOUGH);
+
+    expect(report.verdict).toBe('ok');
+  });
+
+  it('announces itself so the caller can keep sampling past the first lyric', () => {
+    const probe = new MicProbe();
+    expect(probe.isDeadOnly).toBe(false);
+
+    probe.reset(true);
+    expect(probe.isDeadOnly).toBe(true);
+  });
+
+  it('goes back to full judgement on a plain reset', () => {
+    const probe = new MicProbe();
+    probe.reset(true);
+    probe.reset();
+
+    const { report } = feed(probe, MAX_WORKABLE_FLOOR * 3, ENOUGH);
+    expect(probe.isDeadOnly).toBe(false);
+    expect(report.verdict).toBe('bleed');
+  });
+});
+
 describe('MicProbe hygiene', () => {
   it('ignores non-finite frames instead of poisoning the floor', () => {
     // getFloatTimeDomainData on a torn-down graph can produce NaN.

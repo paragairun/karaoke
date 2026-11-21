@@ -129,12 +129,26 @@ export class MicProbe {
   private levels: number[] = [];
   private startedAt = -1;
   private settled: MicVerdict = 'pending';
+  private deadOnly = false;
 
-  reset(): void {
+  /**
+   * @param deadOnly  Only ever report 'dead' or 'ok', never 'bleed'.
+   *
+   * Set when re-judging a capture that was reopened after a silent one. By
+   * then the singer may well be singing, which makes a bleed measurement
+   * meaningless — a level reading cannot tell their voice from the speaker.
+   * Silence can still be judged perfectly well: zero is zero whether or not
+   * anyone is singing, which is what makes a second attempt possible at all.
+   */
+  reset(deadOnly = false): void {
     this.levels = [];
     this.startedAt = -1;
     this.settled = 'pending';
+    this.deadOnly = deadOnly;
   }
+
+  /** True when this probe is judging silence only and may run during singing. */
+  get isDeadOnly(): boolean { return this.deadOnly; }
 
   /** True once a verdict is in and there is no reason to keep sampling. */
   get done(): boolean {
@@ -202,6 +216,7 @@ export class MicProbe {
 
   private decide(): MicVerdict {
     if (this.peak() <= DEAD_LEVEL) return 'dead';
+    if (this.deadOnly) return 'ok';
     if (this.floor() > MAX_WORKABLE_FLOOR) return 'bleed';
     return 'ok';
   }

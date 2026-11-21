@@ -341,17 +341,23 @@ const Sing = () => {
     // the hook's SessionScorer; this page only displays and submits it.
     scoringEnabled: scoringWindowOpen,
     // Capture always starts on the path that lets a connected Bluetooth
-    // speaker keep the music. When the intro probe finds that capture
-    // unscoreable here — a silent stream, or a speaker loud enough to bury the
-    // singer — the mic reopens with echo cancellation and Android takes the
-    // audio back to the phone. That is worth one line of explanation, because
-    // otherwise the music simply moves rooms for no visible reason.
+    // speaker keep the music. The two things that can go wrong with it have
+    // very different costs, so they say very different things.
     onMicFallback: useCallback((verdict: MicVerdict) => {
+      if (verdict === 'bleed') {
+        // The speaker is KEPT here. Scoring switched to the threshold rule
+        // meant for a backing track in the mic, which is all that changed.
+        toast({
+          title: 'Sing close to the phone',
+          description: 'Your speaker is loud enough to reach the mic, so hold the phone near you while you sing.',
+        });
+        return;
+      }
+      // Only this one costs the speaker, and only after a silent capture has
+      // been reopened once already.
       toast({
         title: 'Switched to the phone speaker',
-        description: verdict === 'dead'
-          ? "Your mic wasn't picking anything up, so scoring needed a different setup."
-          : 'Your speaker was loud enough to drown out the mic, so scoring needed a different setup. Turn it down a little and the next song can use it again.',
+        description: "Your mic wasn't picking anything up, so scoring needed a different setup.",
       });
     }, [toast]),
   });
