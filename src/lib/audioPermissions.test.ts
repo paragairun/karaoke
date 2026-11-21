@@ -189,6 +189,20 @@ describe('bluetooth speaker mode', () => {
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
 
+  it('stops the running mic even after the warm cache was consumed', async () => {
+    // requestMicrophone hands ownership to startAnalysis and nulls the cache,
+    // so the cache is empty while a mic is live. Releasing has to reach that
+    // stream too, or toggling the mode leaves the old routing running while
+    // the pill claims otherwise.
+    await warmMicPermission();
+    const warmed = await getUserMedia.mock.results[0].value;
+    await requestMicrophone();            // consumes the cache
+
+    releaseMicStream();
+
+    expect(warmed.getAudioTracks()[0].stop).toHaveBeenCalled();
+  });
+
   it('survives localStorage being unavailable', async () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('private mode');

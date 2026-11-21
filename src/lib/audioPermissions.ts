@@ -63,6 +63,12 @@ let sharedAudioContextRefCount = 0;
 
 let cachedMicStream: MediaStream | null = null;
 
+// The most recently opened mic, kept for diagnostics and for releasing the
+// mic on a mode change. Separate from cachedMicStream because that one is
+// CONSUMED (set to null) the moment startAnalysis takes ownership — so by the
+// time anything wants to ask what mic is running, the cache is already empty.
+let liveMicStream: MediaStream | null = null;
+
 function clearMicCache() { cachedMicStream = null; }
 
 export function warmMicPermission(): Promise<void> {
@@ -120,10 +126,13 @@ export function setBluetoothSpeakerMode(on: boolean): void {
 
 /** Stops and forgets the shared mic stream so the next request re-opens it. */
 export function releaseMicStream(): void {
-  if (cachedMicStream) {
-    cachedMicStream.getTracks().forEach(t => { try { t.stop(); } catch { /* already gone */ } });
+  // Both: the warm cache may already have been consumed by startAnalysis, in
+  // which case the only handle on the running mic is liveMicStream.
+  for (const s of [cachedMicStream, liveMicStream]) {
+    s?.getTracks().forEach(t => { try { t.stop(); } catch { /* already gone */ } });
   }
   cachedMicStream = null;
+  liveMicStream = null;
 }
 
 // ─── iOS Audio Session ────────────────────────────────────────────────────────
@@ -163,7 +172,7 @@ export interface AudioRoutingInfo {
 const BT_LABEL = /bluetooth|airpod|buds|headset|hands-?free|hfp|\bbt\b/i;
 
 export async function getAudioRoutingInfo(): Promise<AudioRoutingInfo> {
-  const track = cachedMicStream?.getAudioTracks?.()[0] ?? null;
+  const track = (liveMicStream ?? cachedMicStream)?.getAudioTracks?.()[0] ?? null;
   const label = track?.label ?? null;
 
   let inputs: string[] = [];
@@ -377,6 +386,7 @@ export async function requestMicrophone(): Promise<MediaStream> {
     console.log('[audio] requestMicrophone — returning cached warm stream');
     const stream = cachedMicStream;
     cachedMicStream = null; // consume once — startAnalysis owns it now
+    liveMicStream = stream;
     return stream;
   }
 
@@ -466,6 +476,8 @@ export async function requestMicrophone(): Promise<MediaStream> {
   if (btSpeaker) {
     stream = await preferBuiltInMic(stream);
   }
+
+  liveMicStream = stream;
 
   // Step 2: kick to play-and-record AFTER acquiring stream (iOS routing)
   setAudioSessionType('play-and-record');
