@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import type { AudioRoutingInfo } from "@/lib/audioPermissions";
 
@@ -19,12 +20,65 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
   const fmt = (n: number | undefined) =>
     typeof n === "number" && Number.isFinite(n) ? n.toFixed(4) : "-";
 
+  const [copied, setCopied] = useState(false);
+
+  // Reading these numbers off a phone screenshot is unreliable — the panel is
+  // deliberately small so it does not cover the lyrics. One tap puts them on
+  // the clipboard as text instead, ready to paste into a message.
+  const asText = () => [
+    `micActive      ${debug.micActive}`,
+    `ctxState       ${debug.audioCtxState ?? "-"}`,
+    `volume         ${fmt(debug.volume)}`,
+    `voiceDetected  ${debug.voiceDetected}`,
+    `voiceThreshold ${fmt(debug.voiceThreshold)}`,
+    `noiseFloor     ${fmt(debug.noiseFloor)}`,
+    `rmsFloat       ${fmt(debug.userVolumeRmsFloat)}`,
+    `freqDb         ${fmt(debug.userFreqEnergyDb)}`,
+    `refActive      ${!!debug.referenceActive}`,
+    debug.micError ? `micError       ${debug.micError}` : null,
+    debug.routing ? [
+      `--- routing ---`,
+      `btMode         ${debug.routing.btSpeakerMode}`,
+      `mic            ${debug.routing.trackLabel ?? "-"}`,
+      `micIsBluetooth ${debug.routing.micLooksBluetooth}`,
+      `aec/ns/agc     ${debug.routing.applied
+        ? `${debug.routing.applied.echoCancellation}/${debug.routing.applied.noiseSuppression}/${debug.routing.applied.autoGainControl}`
+        : "-"}`,
+      `inputs         ${debug.routing.inputs.join(", ") || "-"}`,
+      `outputs        ${debug.routing.outputs.join(", ") || "-"}`,
+    ].join("\n") : null,
+    `ua             ${navigator.userAgent}`,
+  ].filter(Boolean).join("\n");
+
+  const copy = async () => {
+    const text = asText();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard refused (older WebView, denied permission). Fall back to a
+      // selectable prompt-free textarea so the values can still be long-pressed.
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;bottom:0;left:0;width:100%;height:40%;z-index:9999";
+      document.body.appendChild(ta);
+      ta.select();
+      setTimeout(() => { try { document.body.removeChild(ta); } catch { /* gone */ } }, 15000);
+    }
+  };
+
   return (
     <div className="fixed bottom-3 right-3 z-50 w-[320px] max-w-[90vw]">
       <Card className="bg-card/90 backdrop-blur border-border p-3 text-foreground">
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium">Audio Debug</p>
-          <p className="text-xs text-muted-foreground">?debugAudio=1</p>
+          <button
+            onClick={copy}
+            className="text-xs px-2 py-1 rounded border border-border hover:bg-muted transition-colors"
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
         </div>
         <div className="mt-2 space-y-1 text-xs">
           <div className="flex justify-between"><span className="text-muted-foreground">micActive</span><span>{String(debug.micActive)}</span></div>
