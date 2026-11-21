@@ -194,6 +194,47 @@ export async function getAudioRoutingInfo(): Promise<AudioRoutingInfo> {
   };
 }
 
+/**
+ * Swaps a Bluetooth microphone for the phone's own, so the Bluetooth link can
+ * stay on A2DP and keep playing music.
+ *
+ * Returns the original stream unchanged when the opened mic is already a
+ * built-in one, when no alternative can be identified, or when the swap fails
+ * — never throws, because losing the mic entirely is worse than the routing
+ * problem it is trying to solve.
+ */
+async function preferBuiltInMic(stream: MediaStream): Promise<MediaStream> {
+  try {
+    const current = stream.getAudioTracks()[0];
+    const label = current?.label ?? '';
+    if (!label || !BT_LABEL.test(label)) return stream;   // already on a local mic
+
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const builtIn = devices.find(
+      d => d.kind === 'audioinput' && d.label && !BT_LABEL.test(d.label) && d.deviceId !== 'communications',
+    );
+    if (!builtIn) {
+      console.warn('[audio] Bluetooth mic in use and no built-in mic found; music may stay on the phone');
+      return stream;
+    }
+
+    console.log(`[audio] Switching mic off Bluetooth: "${label}" -> "${builtIn.label}" (keeps A2DP)`);
+    const replacement = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        deviceId: { exact: builtIn.deviceId },
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+    stream.getTracks().forEach(t => { try { t.stop(); } catch { /* already stopped */ } });
+    return replacement;
+  } catch (e) {
+    console.warn('[audio] Could not switch off the Bluetooth mic, keeping the original:', e);
+    return stream;
+  }
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 export function getAudioContextClass(): typeof AudioContext | null {
@@ -406,6 +447,24 @@ export async function requestMicrophone(): Promise<MediaStream> {
     } else {
       throw err;
     }
+  }
+
+  // Step 1b: in Bluetooth speaker mode, make sure we did not open the
+  // Bluetooth device's OWN microphone.
+  //
+  // Chrome chooses a default input by itself, and a Bluetooth speaker or
+  // earbuds that can take calls advertise a mic. Opening it drags the whole
+  // device from A2DP down to the HFP call profile — and A2DP is the only
+  // profile that carries stereo music, so the track lands on the phone's
+  // speaker and the Bluetooth device goes quiet. No constraint prevents this,
+  // because the problem is WHICH device was opened, not how.
+  //
+  // Labels are blank until permission has been granted, which is why this runs
+  // after the first capture rather than before it. One retry only: if no
+  // built-in mic can be identified, the original stream is kept — a working
+  // mic on the wrong route beats no mic at all.
+  if (btSpeaker) {
+    stream = await preferBuiltInMic(stream);
   }
 
   // Step 2: kick to play-and-record AFTER acquiring stream (iOS routing)

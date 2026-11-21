@@ -12,10 +12,10 @@ import {
 // ─── Harness ──────────────────────────────────────────────────────────────────
 
 /** A MediaStream stand-in with just the surface requestMicrophone touches. */
-function fakeStream(): MediaStream {
+function fakeStream(label = 'Fake mic'): MediaStream {
   const track = {
     kind: 'audio',
-    label: 'Fake mic',
+    label,
     enabled: true,
     readyState: 'live',
     stop: vi.fn(),
@@ -31,6 +31,7 @@ function fakeStream(): MediaStream {
 }
 
 let getUserMedia: ReturnType<typeof vi.fn>;
+let enumerateDevices: ReturnType<typeof vi.fn>;
 
 /** The audio constraints object passed to the most recent getUserMedia call. */
 function lastAudioConstraints(): MediaTrackConstraints {
@@ -43,9 +44,10 @@ beforeEach(() => {
   releaseMicStream();
 
   getUserMedia = vi.fn().mockResolvedValue(fakeStream());
+  enumerateDevices = vi.fn().mockResolvedValue([]);
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
-    value: { getUserMedia },
+    value: { getUserMedia, enumerateDevices },
   });
   // Keep the pre-check off the 'denied' path without asserting on it.
   Object.defineProperty(navigator, 'permissions', {
@@ -113,6 +115,78 @@ describe('bluetooth speaker mode', () => {
     // The next capture opens fresh, under the new constraints.
     await requestMicrophone();
     expect(lastAudioConstraints()).toMatchObject({ echoCancellation: false });
+  });
+
+  // ── Bluetooth microphone avoidance ──────────────────────────────────────
+  // A Bluetooth speaker that can take calls advertises a mic. Opening it drags
+  // the device from A2DP down to the HFP call profile, and A2DP is the only
+  // profile carrying stereo music — so the music leaves the speaker. No
+  // constraint prevents that; only choosing a different mic does.
+
+  it('swaps a Bluetooth mic for the built-in one', async () => {
+    setBluetoothSpeakerMode(true);
+    getUserMedia.mockResolvedValueOnce(fakeStream('JBL Flip Bluetooth'));
+    enumerateDevices.mockResolvedValue([
+      { kind: 'audioinput', deviceId: 'bt', label: 'JBL Flip Bluetooth' },
+      { kind: 'audioinput', deviceId: 'builtin', label: 'Built-in microphone' },
+    ]);
+
+    const stream = await requestMicrophone();
+
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(lastAudioConstraints()).toMatchObject({ deviceId: { exact: 'builtin' } });
+    expect(stream.getAudioTracks()[0].label).toBe('Fake mic');
+  });
+
+  it('leaves a built-in mic alone', async () => {
+    setBluetoothSpeakerMode(true);
+    getUserMedia.mockResolvedValueOnce(fakeStream('Built-in microphone'));
+    enumerateDevices.mockResolvedValue([
+      { kind: 'audioinput', deviceId: 'builtin', label: 'Built-in microphone' },
+    ]);
+
+    await requestMicrophone();
+
+    // Nothing to fix, so no second capture and no needless mic restart.
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the Bluetooth mic rather than losing audio when no built-in exists', async () => {
+    setBluetoothSpeakerMode(true);
+    getUserMedia.mockResolvedValueOnce(fakeStream('Pixel Buds Bluetooth'));
+    enumerateDevices.mockResolvedValue([
+      { kind: 'audioinput', deviceId: 'bt', label: 'Pixel Buds Bluetooth' },
+    ]);
+
+    const stream = await requestMicrophone();
+
+    // A mic on the wrong route beats no mic at all.
+    expect(stream.getAudioTracks()[0].label).toBe('Pixel Buds Bluetooth');
+  });
+
+  it('falls back to the original stream if the swap fails', async () => {
+    setBluetoothSpeakerMode(true);
+    getUserMedia
+      .mockResolvedValueOnce(fakeStream('Bluetooth headset'))
+      .mockRejectedValueOnce(new Error('OverconstrainedError'));
+    enumerateDevices.mockResolvedValue([
+      { kind: 'audioinput', deviceId: 'builtin', label: 'Built-in microphone' },
+    ]);
+
+    const stream = await requestMicrophone();
+    expect(stream.getAudioTracks()[0].label).toBe('Bluetooth headset');
+  });
+
+  it('never touches the mic choice when the mode is off', async () => {
+    getUserMedia.mockResolvedValueOnce(fakeStream('Bluetooth headset'));
+    enumerateDevices.mockResolvedValue([
+      { kind: 'audioinput', deviceId: 'builtin', label: 'Built-in microphone' },
+    ]);
+
+    await requestMicrophone();
+
+    // Someone singing into a Bluetooth headset, by choice, keeps it.
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
 
   it('survives localStorage being unavailable', async () => {
