@@ -34,25 +34,21 @@ import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { createParty, rosterNamesOf } from '@/lib/createParty';
+import { fetchHostedParties, type HostedParty } from '@/lib/hostedParties';
 import { shareImageNative } from '@/lib/native';
 import { useToast } from '@/hooks/use-toast';
 import {
   ArrowLeft, Mic, Loader2, User, Lock, Save, X,
   Music2, Trophy, Calendar, Users, Star, ChevronRight,
   Heart, Trash2, Copy, Share2, Globe, Flame, Medal,
-  CheckCircle2, RotateCcw,
+  CheckCircle2, RotateCcw, AlertCircle,
 } from 'lucide-react';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-interface StageRow {
-  id: string;
-  code: string;
-  name: string;
-  created_at: string;
-  updated_at: string;
-  is_active: boolean;
-}
+// The profile's view of a hosted party. Its column list lives in
+// lib/hostedParties.ts, next to the note on why it is kept short.
+type StageRow = HostedParty;
 
 interface ScoreRow {
   id: string;
@@ -297,6 +293,26 @@ function ScoreCard({ row, isFav, onToggleFav, onDelete, deleting }: ScoreCardPro
 
 type Tab = 'overview' | 'songs' | 'favourites' | 'parties' | 'achievements' | 'settings';
 
+/**
+ * Shown in place of an empty state when a list failed to load.
+ *
+ * The distinction matters: "you have no parties" and "we could not read your
+ * parties" look identical otherwise, and the second one used to be reported as
+ * the first — by the person, days later, as a missing feature.
+ */
+function LoadError({ what, detail }: { what: string; detail: string }) {
+  return (
+    <div className="text-center py-6">
+      <AlertCircle className="w-9 h-9 text-destructive/60 mx-auto mb-3" />
+      <p className="text-sm text-foreground">Couldn't load your {what}.</p>
+      <p className="text-xs text-muted-foreground mt-1 break-words px-4">{detail}</p>
+      <Button size="sm" variant="outline" className="mt-4" onClick={() => window.location.reload()}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 export default function Profile() {
   const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
@@ -313,12 +329,14 @@ export default function Profile() {
   // ── Parties ───────────────────────────────────────────────────────────────
   const [stages, setStages] = useState<StageRow[]>([]);
   const [loadingStages, setLoadingStages] = useState(true);
+  const [stagesError, setStagesError] = useState<string | null>(null);
   const [endingCode, setEndingCode] = useState<string | null>(null);
   const [rehostingCode, setRehostingCode] = useState<string | null>(null);
 
   // ── Scores ────────────────────────────────────────────────────────────────
   const [scores, setScores] = useState<ScoreRow[]>([]);
   const [loadingScores, setLoadingScores] = useState(true);
+  const [scoresError, setScoresError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // ── Rank ─────────────────────────────────────────────────────────────────
@@ -346,18 +364,30 @@ export default function Profile() {
     setLangPrefState(getLangPref(user.id));
   }, [user, authLoading, navigate]);
 
+  // Refetched when the tab regains focus as well as on mount: a party is
+  // created on another route, and the browser can keep this page alive behind
+  // it, which left a freshly hosted party missing until a manual reload.
   useEffect(() => {
     if (!user) return;
-    supabase
-      .from('stages')
-      .select('id, code, name, created_at, updated_at, is_active')
-      .eq('host_user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(100)
-      .then(({ data }) => {
-        if (data) setStages(data as StageRow[]);
-        setLoadingStages(false);
-      });
+    let alive = true;
+
+    const load = async () => {
+      const { parties, error } = await fetchHostedParties(user.id);
+      if (!alive) return;
+      setStagesError(error);
+      if (!error) setStages(parties);
+      setLoadingStages(false);
+    };
+
+    load();
+    const onFocus = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onFocus);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      alive = false;
+      document.removeEventListener('visibilitychange', onFocus);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [user]);
 
   useEffect(() => {
@@ -368,8 +398,14 @@ export default function Profile() {
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
       .limit(100)
-      .then(({ data }) => {
-        if (data) setScores(data as ScoreRow[]);
+      .then(({ data, error }) => {
+        if (error) {
+          console.warn('[profile] scores query failed:', error);
+          setScoresError(error.message);
+        } else {
+          setScoresError(null);
+          setScores((data ?? []) as ScoreRow[]);
+        }
         setLoadingScores(false);
       });
   }, [user]);
@@ -382,7 +418,8 @@ export default function Profile() {
       .select('user_id, total_score')
       .order('total_score', { ascending: false })
       .limit(500)
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        if (error) { console.warn('[profile] rank query failed:', error); return; }
         if (!data) return;
         const idx = data.findIndex((p: any) => p.user_id === user.id);
         if (idx >= 0) setMyRank(idx + 1);
@@ -434,7 +471,7 @@ export default function Profile() {
     if (error) {
       toast({ title: 'Could not end party', description: error.message, variant: 'destructive' });
     } else {
-      setStages(prev => prev.map(s => s.code === code ? { ...s, is_active: false, updated_at: new Date().toISOString() } : s));
+      setStages(prev => prev.map(s => s.code === code ? { ...s, is_active: false } : s));
       toast({ title: 'Party ended' });
     }
   }, [user, toast]);
@@ -815,7 +852,7 @@ export default function Profile() {
             )}
 
             {/* Empty state */}
-            {scores.length === 0 && stages.length === 0 && !loadingScores && !loadingStages && (
+            {scores.length === 0 && stages.length === 0 && !loadingScores && !loadingStages && !scoresError && !stagesError && (
               <div className="text-center py-10">
                 <span className="text-5xl">🎤</span>
                 <p className="text-sm text-muted-foreground mt-3">Nothing here yet — sing a song to get started!</p>
@@ -835,6 +872,8 @@ export default function Profile() {
             </div>
             {loadingScores ? (
               <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>
+            ) : scoresError ? (
+              <LoadError what="song history" detail={scoresError} />
             ) : scores.length === 0 ? (
               <div className="text-center py-8">
                 <Music2 className="w-10 h-10 text-muted-foreground/40 mx-auto mb-3" />
@@ -911,6 +950,8 @@ export default function Profile() {
               </div>
               {loadingStages ? (
                 <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>
+              ) : stagesError ? (
+                <LoadError what="parties" detail={stagesError} />
               ) : pastStages.length === 0 && activeStages.length === 0 ? (
                 <div className="text-center py-6">
                   <Users className="w-10 h-10 text-muted-foreground/40 mx-auto mb-3" />
