@@ -76,6 +76,56 @@ export function warmMicPermission(): Promise<void> {
   }).catch(() => { /* permission denied or device error — startAnalysis will handle it */ });
 }
 
+// ─── Bluetooth speaker mode ───────────────────────────────────────────────────
+// Android treats input and output as ONE "communication device" whenever an
+// app captures audio in communication mode. A2DP — the stereo Bluetooth
+// profile music plays over — carries no microphone channel, so it cannot be
+// that device. The moment the page captures the mic in communication mode,
+// Android drops A2DP and the backing track comes out of the phone's own
+// speaker with the Bluetooth speaker sitting there silent.
+//
+// What puts Chrome in that mode is the VOICE_COMMUNICATION capture source,
+// which is how Android engages its echo canceller and noise suppressor. So
+// asking for echoCancellation/noiseSuppression is, on Android, also asking to
+// lose the Bluetooth speaker.
+//
+// Both cannot be had at once; it is a platform constraint, not a setting we
+// can out-clever. So it is the singer's choice, and the cost of each side is
+// stated where the choice is made:
+//
+//   off (default)  AEC on. Scoring is protected from the backing track
+//                  bleeding into the mic. Music plays from the phone.
+//   on             AEC off. Music plays through the Bluetooth speaker. The
+//                  mic now hears the room, so sing close to the phone.
+//
+// iOS is NOT covered by this. Safari needs the play-and-record audio session
+// to open a mic at all, and that session forces Bluetooth to the HFP call
+// profile. There is no web API to keep A2DP while recording on iOS.
+
+const BT_SPEAKER_KEY = 'kp_bt_speaker';
+
+export function isBluetoothSpeakerMode(): boolean {
+  try { return localStorage.getItem(BT_SPEAKER_KEY) === '1'; } catch { return false; }
+}
+
+/**
+ * Stores the choice and drops the cached mic stream, because constraints are
+ * fixed at getUserMedia time — a live stream keeps whatever mode it was opened
+ * in. The next acquisition picks up the new setting.
+ */
+export function setBluetoothSpeakerMode(on: boolean): void {
+  try { localStorage.setItem(BT_SPEAKER_KEY, on ? '1' : '0'); } catch { /* private mode */ }
+  releaseMicStream();
+}
+
+/** Stops and forgets the shared mic stream so the next request re-opens it. */
+export function releaseMicStream(): void {
+  if (cachedMicStream) {
+    cachedMicStream.getTracks().forEach(t => { try { t.stop(); } catch { /* already gone */ } });
+  }
+  cachedMicStream = null;
+}
+
 // ─── iOS Audio Session ────────────────────────────────────────────────────────
 
 export function setAudioSessionType(type: AudioSessionType): void {
@@ -271,9 +321,16 @@ export async function requestMicrophone(): Promise<MediaStream> {
   // (reproduced: auto-gain-level room noise was detected as singing). The
   // scorer boosts the mic x10 for analysis itself and compares against the
   // room's own noise floor, so it doesn't need AGC's level-chasing.
+  // Bluetooth speaker mode drops echoCancellation and noiseSuppression, which
+  // is what keeps Android out of communication mode and lets A2DP survive the
+  // mic being opened. See the note above setBluetoothSpeakerMode.
+  const btSpeaker = isBluetoothSpeakerMode();
   const preferredConstraints: MediaStreamConstraints = {
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false }
+    audio: btSpeaker
+      ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      : { echoCancellation: true, noiseSuppression: true, autoGainControl: false }
   };
+  if (btSpeaker) console.log('[audio] Bluetooth speaker mode: AEC/NS off to keep A2DP');
 
   let stream: MediaStream;
 

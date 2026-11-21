@@ -80,7 +80,7 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save } from "lucide-react";
+import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save, Bluetooth } from "lucide-react";
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
@@ -99,7 +99,7 @@ import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from 
 import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
-import { setAudioSessionType, warmMicPermission } from "@/lib/audioPermissions";
+import { setAudioSessionType, warmMicPermission, isBluetoothSpeakerMode, setBluetoothSpeakerMode } from "@/lib/audioPermissions";
 import { Link } from "react-router-dom";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -270,6 +270,7 @@ const Sing = () => {
     code?: string; queueId?: string; singerName?: string; stageId?: string;
   } | null>(null);
   const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
+  const [btSpeaker, setBtSpeaker] = useState(isBluetoothSpeakerMode);
   const [vocalsEnabled, setVocalsEnabled] = useState(true);
   // Blob URL derived from a single fetch of the vocals stem — drives both the
   // guide Audio element and vocal-activity analysis (Rule 2: one network request).
@@ -954,6 +955,36 @@ const Sing = () => {
     if (isMicActive) stopAnalysis();
     else await startAnalysis();
   }, [isMicActive, startAnalysis, stopAnalysis]);
+
+  /**
+   * Android hands a capturing app one device for both input and output, and
+   * A2DP has no mic channel — so opening the mic with echo cancellation on
+   * drops the Bluetooth speaker and the track comes out of the phone. Turning
+   * this on re-opens the mic without AEC so A2DP survives.
+   *
+   * The constraint is fixed when the stream opens, so the running mic is
+   * released here; the next capture uses the new setting. Mid-song the audio
+   * keeps playing — only the mic re-opens.
+   */
+  const toggleBtSpeaker = useCallback(() => {
+    const next = !btSpeaker;
+    setBtSpeaker(next);
+    setBluetoothSpeakerMode(next);
+    // The mic's constraints are fixed when it opens, so a change mid-song
+    // cannot take hold until the next capture. Say so rather than letting the
+    // pill look active while the audio still comes out of the phone.
+    const appliesNow = !isPlaying;
+    toast({
+      title: next ? 'Bluetooth speaker mode on' : 'Bluetooth speaker mode off',
+      description: next
+        ? (appliesNow
+            ? 'Press play — music will go to your Bluetooth speaker. Sing close to the phone.'
+            : 'Takes effect on the next song. Sing close to the phone — the mic will hear the room.')
+        : (appliesNow
+            ? 'Music will play from the phone again.'
+            : 'Takes effect on the next song.'),
+    });
+  }, [btSpeaker, isPlaying, toast]);
 
   const toggleVocals = useCallback(() => {
     // Turning on from 0% (slider dragged to zero) would stay silent: restore the default.
@@ -1652,6 +1683,26 @@ const Sing = () => {
           <Button variant="outline" size="icon" onClick={handleRestart} className="w-12 h-12 rounded-full">
             <RotateCcw className="w-5 h-5" />
           </Button>
+        </div>
+
+        {/* Bluetooth speaker mode — next to the transport, because this is
+            where someone notices the music coming out of the wrong thing. */}
+        <div className="flex justify-center">
+          <button
+            onClick={toggleBtSpeaker}
+            aria-pressed={btSpeaker}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors ${
+              btSpeaker
+                ? 'border-primary bg-primary/10 text-primary font-medium'
+                : 'border-border text-muted-foreground hover:bg-muted/60'
+            }`}
+            title={btSpeaker
+              ? 'Music goes to your Bluetooth speaker. Tap to send it back to the phone.'
+              : 'Music coming from the phone instead of your Bluetooth speaker? Tap this.'}
+          >
+            <Bluetooth className="w-3.5 h-3.5" />
+            {btSpeaker ? 'Bluetooth speaker' : 'Play on Bluetooth'}
+          </button>
         </div>
 
         {/* Vocals slider */}
