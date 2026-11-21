@@ -1,4 +1,5 @@
 import { Card } from "@/components/ui/card";
+import type { AudioRoutingInfo } from "@/lib/audioPermissions";
 
 type Debug = {
   micActive: boolean;
@@ -11,6 +12,7 @@ type Debug = {
   audioCtxState?: string;
   userVolumeRmsFloat?: number;
   userFreqEnergyDb?: number;
+  routing?: AudioRoutingInfo | null;
 };
 
 export function AudioDebugOverlay({ debug }: { debug: Debug }) {
@@ -34,6 +36,41 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
           <div className="flex justify-between"><span className="text-muted-foreground">rmsFloat</span><span>{fmt(debug.userVolumeRmsFloat)}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">freqDb</span><span>{fmt(debug.userFreqEnergyDb)}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">refActive</span><span>{String(!!debug.referenceActive)}</span></div>
+          {/* Routing — which mic was opened and which constraints stuck.
+              A Bluetooth-looking mic label means the headset has left A2DP
+              for the call profile, and the music cannot be on it. */}
+          {debug.routing && (
+            <div className="mt-2 pt-2 border-t border-border space-y-1">
+              <p className="text-muted-foreground">routing</p>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">btMode</span>
+                <span>{String(debug.routing.btSpeakerMode)}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">mic</span>
+                <span className={`text-right break-all ${debug.routing.micLooksBluetooth ? "text-destructive font-medium" : ""}`}>
+                  {debug.routing.trackLabel || "-"}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">aec/ns/agc</span>
+                <span>
+                  {debug.routing.applied
+                    ? `${String(debug.routing.applied.echoCancellation)}/${String(debug.routing.applied.noiseSuppression)}/${String(debug.routing.applied.autoGainControl)}`
+                    : "-"}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">inputs</span>
+                <span className="text-right break-all">{debug.routing.inputs.join(", ") || "-"}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">outputs</span>
+                <span className="text-right break-all">{debug.routing.outputs.join(", ") || "-"}</span>
+              </div>
+            </div>
+          )}
+
           {debug.micError ? (
             <p className="mt-2 text-destructive">{debug.micError}</p>
           ) : null}

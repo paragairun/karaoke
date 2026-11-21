@@ -139,6 +139,61 @@ export function setAudioSessionType(type: AudioSessionType): void {
   }
 }
 
+// ─── Routing diagnostics ──────────────────────────────────────────────────────
+// Which microphone the browser actually chose, and which constraints actually
+// took effect, decide whether Bluetooth survives — and neither is visible from
+// the outside. Chrome picks a default input on its own, and if it picks the
+// Bluetooth device's own mic, the headset leaves A2DP for the HFP call profile
+// and the music lands on the phone speaker no matter what else is set.
+// Surfaced through ?debugAudio=1 so a routing problem can be read off the
+// screen instead of guessed at.
+
+export interface AudioRoutingInfo {
+  btSpeakerMode: boolean;
+  /** Label of the mic the browser actually opened. */
+  trackLabel: string | null;
+  /** Constraints as APPLIED, which can differ from what was asked for. */
+  applied: { echoCancellation?: boolean; noiseSuppression?: boolean; autoGainControl?: boolean } | null;
+  inputs: string[];
+  outputs: string[];
+  /** True when the opened mic looks like a Bluetooth device rather than the phone's own. */
+  micLooksBluetooth: boolean;
+}
+
+const BT_LABEL = /bluetooth|airpod|buds|headset|hands-?free|hfp|\bbt\b/i;
+
+export async function getAudioRoutingInfo(): Promise<AudioRoutingInfo> {
+  const track = cachedMicStream?.getAudioTracks?.()[0] ?? null;
+  const label = track?.label ?? null;
+
+  let inputs: string[] = [];
+  let outputs: string[] = [];
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    inputs = devices.filter(d => d.kind === 'audioinput').map(d => d.label || `(${d.deviceId.slice(0, 8)})`);
+    outputs = devices.filter(d => d.kind === 'audiooutput').map(d => d.label || `(${d.deviceId.slice(0, 8)})`);
+  } catch { /* enumeration blocked — leave the lists empty */ }
+
+  let applied: AudioRoutingInfo['applied'] = null;
+  try {
+    const st = track?.getSettings?.();
+    if (st) applied = {
+      echoCancellation: st.echoCancellation,
+      noiseSuppression: st.noiseSuppression,
+      autoGainControl: st.autoGainControl,
+    };
+  } catch { /* not all engines implement getSettings */ }
+
+  return {
+    btSpeakerMode: isBluetoothSpeakerMode(),
+    trackLabel: label,
+    applied,
+    inputs,
+    outputs,
+    micLooksBluetooth: !!label && BT_LABEL.test(label),
+  };
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 export function getAudioContextClass(): typeof AudioContext | null {

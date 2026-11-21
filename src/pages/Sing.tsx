@@ -99,7 +99,7 @@ import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from 
 import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
-import { setAudioSessionType, warmMicPermission, isBluetoothSpeakerMode, setBluetoothSpeakerMode } from "@/lib/audioPermissions";
+import { setAudioSessionType, warmMicPermission, isBluetoothSpeakerMode, setBluetoothSpeakerMode, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { Link } from "react-router-dom";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -344,6 +344,19 @@ const Sing = () => {
   const totalScore = metrics.totalScore;
 
   const showAudioDebug = new URLSearchParams(window.location.search).get('debugAudio') === '1';
+
+  // Routing facts for the debug panel. Polled rather than computed once: the
+  // mic can be re-opened mid-session and device labels only appear after
+  // permission is granted.
+  const [routing, setRouting] = useState<AudioRoutingInfo | null>(null);
+  useEffect(() => {
+    if (!showAudioDebug) return;
+    let alive = true;
+    const read = () => { getAudioRoutingInfo().then(r => { if (alive) setRouting(r); }).catch(() => {}); };
+    read();
+    const id = setInterval(read, 2000);
+    return () => { alive = false; clearInterval(id); };
+  }, [showAudioDebug]);
   const isTestPlayerMode = new URLSearchParams(window.location.search).has('testPlayer');
 
   // ── Audio session type ──────────────────────────────────────────────────────
@@ -1329,6 +1342,7 @@ const Sing = () => {
           voiceThreshold: metrics.debug?.voiceThreshold, noiseFloor: metrics.debug?.noiseFloor,
           audioCtxState: metrics.debug?.audioCtxState,
           userVolumeRmsFloat: metrics.debug?.userVolumeRmsFloat, userFreqEnergyDb: metrics.debug?.userFreqEnergyDb,
+          routing,
         }} />
       )}
 
