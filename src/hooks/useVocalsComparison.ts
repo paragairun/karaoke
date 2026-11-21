@@ -129,11 +129,13 @@
 // =============================================================================
 
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { MicProbe, describeVerdict, type MicVerdict } from '@/lib/micProbe';
 import {
   cleanupAudio,
   createAudioContext,
   formatMicrophoneError,
   requestMicrophone,
+  reopenMicWithEchoCancellation,
 } from '@/lib/audioPermissions';
 import {
   detectPitch,
@@ -169,6 +171,12 @@ export interface VocalsComparisonMetrics {
   voicedFrames: number;
   refActiveFrames: number;
   noiseFloorSnapshot: number;
+  /**
+   * What the intro probe made of this capture. 'bleed' or 'dead' means the mic
+   * was reopened with echo cancellation, which costs a Bluetooth speaker its
+   * audio — the one thing here worth telling the singer about.
+   */
+  micVerdict: MicVerdict;
   debug?: {
     voiceThreshold: number;
     noiseFloor: number;
@@ -181,7 +189,7 @@ export interface VocalsComparisonMetrics {
 const EMPTY_METRICS: VocalsComparisonMetrics = {
   accuracy: null, flow: null, expression: null, totalScore: 0, rating: 'F', scoredFrames: 0,
   scoringNow: false, volume: 0, isVoiceDetected: false, referenceActive: false,
-  voicedFrames: 0, refActiveFrames: 0, noiseFloorSnapshot: 0,
+  voicedFrames: 0, refActiveFrames: 0, noiseFloorSnapshot: 0, micVerdict: 'pending',
 };
 
 interface UseVocalsComparisonOptions {
@@ -198,6 +206,12 @@ interface UseVocalsComparisonOptions {
   // it at the current song time (currentTime) instead of live detection on
   // the vocal stem. Songs without one keep live detection.
   referencePitchUrl?: string;
+  /**
+   * Fired once per song if the intro probe had to reopen the microphone with
+   * echo cancellation. Android gives up the Bluetooth speaker at that point,
+   * so the player says so rather than letting the music jump rooms silently.
+   */
+  onMicFallback?: (verdict: MicVerdict) => void;
 }
 
 // ─── Tuning constants ──────────────────────────────────────────────────────
@@ -248,6 +262,7 @@ const PIPELINE_STAGES = [
   'mic_permission',
   'mic_context_created',
   'mic_stream_connected',
+  'mic_fallback',
   'ref_url_received',
   'ref_audio_buffered',
   'ref_graph_connected',
@@ -408,6 +423,11 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
   const userSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const userStreamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  // Decides, during the song's intro, whether the Bluetooth-friendly capture
+  // can actually be scored in this room — see lib/micProbe.ts. One verdict per
+  // song; micSwapDoneRef makes sure the remedy runs at most once.
+  const micProbeRef = useRef(new MicProbe());
+  const micSwapDoneRef = useRef(false);
   const noiseFloorRef = useRef(new NoiseFloorTracker()); // room noise, minimum statistics (vocalScoring.ts)
 
   // ── REFERENCE VOCALS graph — long lifecycle (survives stop/start, only torn
@@ -473,6 +493,45 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     console.log('[MIC] User stream connected to analyser graph');
     recordStage('mic_stream_connected', 'ok', 'mic stream wired to analyser');
   }, []);
+
+  // ─── [MIC] The probe's remedy ─────────────────────────────────────────────
+  //
+  // Reopens the mic with the platform's echo canceller and rewires the graph
+  // to it. Android drops A2DP when it does, so the backing track moves from
+  // the Bluetooth speaker to the phone — which is a real cost, taken only
+  // because the alternative is a song that scores nothing at all.
+  //
+  // Runs at most once per song (micSwapDoneRef). A capture that is unusable
+  // because the room is loud stays unusable, so a second attempt would only
+  // interrupt the singer again.
+
+  const swapToEchoCancelledMic = useCallback(async (verdict: MicVerdict) => {
+    if (micSwapDoneRef.current) return;
+    micSwapDoneRef.current = true;
+
+    console.warn(`[MIC] ${describeVerdict(verdict)}`);
+    recordStage('mic_fallback', 'warning', describeVerdict(verdict));
+
+    try {
+      const stream = await reopenMicWithEchoCancellation();
+      userStreamRef.current = stream;
+      connectUserStream(stream);
+      // The old floor was learnt through the old capture and means nothing to
+      // the new one — an echo-cancelled stream is quieter by design, and
+      // keeping the loud floor would hold the voice threshold up for the rest
+      // of the song, reproducing the exact failure this is fixing.
+      noiseFloorRef.current.reset();
+      optionsRef.current.onMicFallback?.(verdict);
+      console.log('[MIC] Fallback capture wired in:', stream.getAudioTracks()[0]?.label);
+    } catch (e) {
+      // Nothing left to try: the A2DP-safe stream has already been stopped by
+      // reopenMicWithEchoCancellation, so say so rather than leaving the
+      // singer watching a silent meter.
+      console.error('[MIC] Fallback capture failed:', e);
+      recordStage('mic_fallback', 'failed', formatMicrophoneError(e));
+      setError(formatMicrophoneError(e));
+    }
+  }, [connectUserStream]);
 
   // ─── [REF] Step 1: buffer the reference Audio element (no AudioContext yet) ─
   //
@@ -823,6 +882,8 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     try {
       setError(null);
       noiseFloorRef.current.reset(); // re-learn the room each time the mic starts
+      micProbeRef.current.reset();   // and re-judge the capture: the speaker may have moved
+      micSwapDoneRef.current = false;
 
       console.log('[MIC] Requesting microphone...');
       recordStage('mic_permission', 'pending', 'requesting...');
@@ -915,6 +976,33 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         const contourHz = contour ? contourPitchAt(contour, optionsRef.current.currentTime ?? 0) : 0;
         if (contour) referenceActive = contourHz > 0;
 
+        // ── Is this capture scoreable? ──────────────────────────────────────
+        // Measured in the intro: the backing track is already playing and the
+        // reference vocal has not started, so whatever the mic hears is the
+        // room plus the speaker and not the singer. Once the reference goes
+        // active the window is over — anything after that could be a voice.
+        //
+        // The `playing` gate is what makes the measurement mean anything. The
+        // mic is opened before playback starts, and a quiet room before the
+        // music begins looks exactly like a dead stream: no signal, from a
+        // capture that is in fact fine. Sampling only while the track is
+        // actually playing is the difference between measuring bleed and
+        // measuring silence.
+        const probe = micProbeRef.current;
+        const playing = optionsRef.current.isPlaying !== false;
+        if (!probe.done && playing) {
+          const report = referenceActive
+            ? probe.close(now)
+            : probe.update(userVolume, now);
+          if (report.verdict === 'dead' || report.verdict === 'bleed') {
+            console.warn('[MIC] probe:', report.verdict, {
+              floor: report.floor.toFixed(5), peak: report.peak.toFixed(5),
+              impliedThreshold: report.impliedThreshold.toFixed(5), samples: report.samples,
+            });
+            void swapToEchoCancelledMic(report.verdict);
+          }
+        }
+
         // ── Score this frame ────────────────────────────────────────────────
         // You count as singing only if loud enough AND clearly pitched: room
         // noise, typing and clicks are aperiodic and fail the clarity test.
@@ -947,6 +1035,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             userVol: userVolume.toFixed(4), noiseFloor: noiseFloorRef.current.floor.toFixed(4),
             voiceThreshold: voiceThreshold.toFixed(4), loudEnough, userClarity: userClarity.toFixed(2),
             voiceDetected: isVoiceDetected,
+            micVerdict: micProbeRef.current.verdictNow,
             refSource: contour ? 'melody' : 'live', refVol: refVolume.toFixed(4), refActive: referenceActive, scoringOpen,
             userPitch: userPitch.toFixed(1), refPitch: refPitch.toFixed(1),
             accuracy: snap.accuracy?.toFixed(1) ?? '-', flow: snap.flow?.toFixed(1) ?? '-',
@@ -968,6 +1057,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             scoringNow, volume: userVolume, isVoiceDetected, referenceActive,
             voicedFrames: snap.voicedFrames, refActiveFrames: snap.refActiveFrames,
             noiseFloorSnapshot: noiseFloorRef.current.floor,
+            micVerdict: micProbeRef.current.verdictNow,
             debug: {
               voiceThreshold,
               noiseFloor: noiseFloorRef.current.floor,
@@ -994,7 +1084,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       recordStage('mic_permission', 'failed', `error: ${(err as Error)?.message ?? String(err)}`);
       setHasPermission(false);
     }
-  }, [connectUserStream, bufferReferenceAudio, connectReferenceGraph]);
+  }, [connectUserStream, bufferReferenceAudio, connectReferenceGraph, swapToEchoCancelledMic]);
 
   // ─── stopAnalysis: closes ONLY the mic graph. Reference graph survives. ───
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import type { AudioRoutingInfo } from "@/lib/audioPermissions";
+import { describeVerdict, type MicVerdict } from "@/lib/micProbe";
 
 type Debug = {
   micActive: boolean;
@@ -14,6 +15,12 @@ type Debug = {
   userVolumeRmsFloat?: number;
   userFreqEnergyDb?: number;
   routing?: AudioRoutingInfo | null;
+  /**
+   * What the intro probe made of this capture — the thing that now decides
+   * whether the Bluetooth speaker keeps the music, in place of the pill the
+   * singer used to have to find. 'ok' means it did.
+   */
+  micVerdict?: MicVerdict;
 };
 
 export function AudioDebugOverlay({ debug }: { debug: Debug }) {
@@ -38,7 +45,7 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
     debug.micError ? `micError       ${debug.micError}` : null,
     debug.routing ? [
       `--- routing ---`,
-      `btMode         ${debug.routing.btSpeakerMode}`,
+      `probe          ${debug.micVerdict ?? "-"} (${describeVerdict(debug.micVerdict ?? "pending")})`,
       `mic            ${debug.routing.trackLabel ?? "-"}`,
       `micIsBluetooth ${debug.routing.micLooksBluetooth}`,
       `aec/ns/agc     ${debug.routing.applied
@@ -97,8 +104,11 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
             <div className="mt-2 pt-2 border-t border-border space-y-1">
               <p className="text-muted-foreground">routing</p>
               <div className="flex justify-between gap-2">
-                <span className="text-muted-foreground shrink-0">btMode</span>
-                <span>{String(debug.routing.btSpeakerMode)}</span>
+                <span className="text-muted-foreground shrink-0">probe</span>
+                <span className={debug.micVerdict && debug.micVerdict !== "ok" && debug.micVerdict !== "pending"
+                  ? "text-destructive font-medium" : ""}>
+                  {debug.micVerdict ?? "-"}
+                </span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-muted-foreground shrink-0">mic</span>

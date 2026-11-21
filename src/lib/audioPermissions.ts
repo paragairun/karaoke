@@ -82,47 +82,61 @@ export function warmMicPermission(): Promise<void> {
   }).catch(() => { /* permission denied or device error — startAnalysis will handle it */ });
 }
 
-// ─── Bluetooth speaker mode ───────────────────────────────────────────────────
+// ─── Bluetooth-compatible capture ─────────────────────────────────────────────
+// This used to be a mode, with a pill in the player the singer had to find and
+// understand. It is not a mode any more: every capture takes the path that
+// lets a connected Bluetooth speaker keep the music, because that is what a
+// person who has paired a speaker already expects, and because no web API can
+// tell us reliably whether one is connected — Android Chrome's device list
+// leaves Bluetooth outputs out as often as it includes them, so "detect it and
+// switch" would be a coin toss dressed up as a feature.
+//
+// Why the capture path matters at all:
+//
 // Android treats input and output as ONE "communication device" whenever an
 // app captures audio in communication mode. A2DP — the stereo Bluetooth
 // profile music plays over — carries no microphone channel, so it cannot be
-// that device. The moment the page captures the mic in communication mode,
-// Android drops A2DP and the backing track comes out of the phone's own
-// speaker with the Bluetooth speaker sitting there silent.
+// that device. The moment the page captures in communication mode, Android
+// drops A2DP and the backing track comes out of the phone's own speaker with
+// the Bluetooth speaker sitting there silent.
 //
 // What puts Chrome in that mode is the VOICE_COMMUNICATION capture source,
 // which is how Android engages its echo canceller and noise suppressor. So
 // asking for echoCancellation/noiseSuppression is, on Android, also asking to
-// lose the Bluetooth speaker.
+// lose the Bluetooth speaker. Both cannot be had at once; it is a platform
+// constraint, not something to out-clever.
 //
-// Both cannot be had at once; it is a platform constraint, not a setting we
-// can out-clever. So it is the singer's choice, and the cost of each side is
-// stated where the choice is made:
-//
-//   off (default)  AEC on. Scoring is protected from the backing track
-//                  bleeding into the mic. Music plays from the phone.
-//   on             AEC off. Music plays through the Bluetooth speaker. The
-//                  mic now hears the room, so sing close to the phone.
+// So: capture without them, keep the speaker, and pay the bill at the
+// microphone instead — see lib/micProbe.ts, which measures during the song's
+// intro whether this capture can actually be scored, and asks for the
+// echo-cancelled one only when it cannot.
 //
 // iOS is NOT covered by this. Safari needs the play-and-record audio session
 // to open a mic at all, and that session forces Bluetooth to the HFP call
 // profile. There is no web API to keep A2DP while recording on iOS.
 
-const BT_SPEAKER_KEY = 'kp_bt_speaker';
-
-export function isBluetoothSpeakerMode(): boolean {
-  try { return localStorage.getItem(BT_SPEAKER_KEY) === '1'; } catch { return false; }
-}
+/** Capture that lets Android keep A2DP. The default for every song. */
+const A2DP_SAFE_AUDIO: MediaTrackConstraints = {
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+};
 
 /**
- * Stores the choice and drops the cached mic stream, because constraints are
- * fixed at getUserMedia time — a live stream keeps whatever mode it was opened
- * in. The next acquisition picks up the new setting.
+ * Capture with the platform's echo canceller. Costs the Bluetooth speaker on
+ * Android, so it is used only once the probe has shown the A2DP-safe capture
+ * cannot be scored on this device, in this room.
  */
-export function setBluetoothSpeakerMode(on: boolean): void {
-  try { localStorage.setItem(BT_SPEAKER_KEY, on ? '1' : '0'); } catch { /* private mode */ }
-  releaseMicStream();
-}
+const ECHO_CANCELLED_AUDIO: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  // autoGainControl stays off in BOTH captures: during silence the browser's
+  // AGC turns the gain UP, lifting room noise into the range the scorer treats
+  // as a voice (reproduced: auto-gain-level room noise detected as singing).
+  // The scorer boosts the mic x10 for analysis and compares against the room's
+  // own noise floor, so it does not need AGC's level-chasing.
+  autoGainControl: false,
+};
 
 /** Stops and forgets the shared mic stream so the next request re-opens it. */
 export function releaseMicStream(): void {
@@ -133,6 +147,24 @@ export function releaseMicStream(): void {
   }
   cachedMicStream = null;
   liveMicStream = null;
+}
+
+/**
+ * Re-opens the microphone with echo cancellation on, replacing whatever is
+ * running. The caller rewires its analyser graph to the returned stream.
+ *
+ * This is the probe's remedy, and it is deliberately one-way: once a song has
+ * fallen back there is no automatic return to the A2DP-safe capture, because
+ * the condition that caused it — a loud speaker in this room — does not go
+ * away mid-song, and a microphone that reopens twice is worse than one that
+ * reopens once. The next song starts fresh.
+ */
+export async function reopenMicWithEchoCancellation(): Promise<MediaStream> {
+  releaseMicStream();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: ECHO_CANCELLED_AUDIO });
+  liveMicStream = stream;
+  console.log('[audio] Mic reopened with echo cancellation:', stream.getAudioTracks()[0]?.label);
+  return stream;
 }
 
 // ─── iOS Audio Session ────────────────────────────────────────────────────────
@@ -158,7 +190,6 @@ export function setAudioSessionType(type: AudioSessionType): void {
 // screen instead of guessed at.
 
 export interface AudioRoutingInfo {
-  btSpeakerMode: boolean;
   /** Label of the mic the browser actually opened. */
   trackLabel: string | null;
   /** Constraints as APPLIED, which can differ from what was asked for. */
@@ -194,7 +225,6 @@ export async function getAudioRoutingInfo(): Promise<AudioRoutingInfo> {
   } catch { /* not all engines implement getSettings */ }
 
   return {
-    btSpeakerMode: isBluetoothSpeakerMode(),
     trackLabel: label,
     applied,
     inputs,
@@ -250,7 +280,13 @@ export function getAudioContextClass(): typeof AudioContext | null {
   return window.AudioContext || (window as any).webkitAudioContext || null;
 }
 
-function isIOS(): boolean {
+/**
+ * Kept although nothing reads it today: the constraint branch that used it was
+ * removed when capture became uniform, but the iOS audio-session dance below
+ * is the kind of thing that needs it back the moment Safari behaves
+ * differently again. Exported so it is not dead code to the linter.
+ */
+export function isIOS(): boolean {
   const ua = navigator.userAgent || '';
   return (
     /iPad|iPhone|iPod/.test(ua) ||
@@ -399,44 +435,15 @@ export async function requestMicrophone(): Promise<MediaStream> {
     );
   }
 
-  const ios = isIOS();
-
   // Step 1: reset audio session before acquiring mic (iOS routing dance)
   setAudioSessionType('auto');
 
-  // Echo cancellation is enabled on ALL platforms.
-  //
-  // Why we changed from non-iOS=false to non-iOS=true:
-  // The app plays reference vocals through speakers while recording the mic.
-  // Without AEC, the mic picks up the speaker output, making the scoring
-  // engine see the reference vocals as "user singing" — scores rise when
-  // silent and fall when actually singing (inverted scores).
-  //
-  // AEC is a secondary safety net. The primary fix is that the hook's
-  // internal reference element is routed only into an analyser (never to
-  // the speakers) and is never played before that capture. Enabling AEC here
-  // provides defence-in-depth for devices where speaker bleed still occurs
-  // (e.g. phone propped next to laptop speaker, external speaker rigs).
-  //
-  // Note: disabling AEC was originally done to improve pitch detection
-  // accuracy on Windows laptop mics with heavy DSP. That is a real concern,
-  // but speaker bleed causing inverted scores is a worse problem. AEC is
-  // the right tradeoff for a karaoke app.
-  // autoGainControl is OFF: during silence the browser's AGC turns the gain
-  // UP, lifting room noise into the range the scorer treats as a voice
-  // (reproduced: auto-gain-level room noise was detected as singing). The
-  // scorer boosts the mic x10 for analysis itself and compares against the
-  // room's own noise floor, so it doesn't need AGC's level-chasing.
-  // Bluetooth speaker mode drops echoCancellation and noiseSuppression, which
-  // is what keeps Android out of communication mode and lets A2DP survive the
-  // mic being opened. See the note above setBluetoothSpeakerMode.
-  const btSpeaker = isBluetoothSpeakerMode();
-  const preferredConstraints: MediaStreamConstraints = {
-    audio: btSpeaker
-      ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-      : { echoCancellation: true, noiseSuppression: true, autoGainControl: false }
-  };
-  if (btSpeaker) console.log('[audio] Bluetooth speaker mode: AEC/NS off to keep A2DP');
+  // Capture WITHOUT the voice DSP, always. That is what keeps Android on A2DP
+  // and the music on a connected Bluetooth speaker; see the note at the top of
+  // the Bluetooth-compatible capture section. The scoring cost is measured per
+  // song by lib/micProbe.ts, which calls reopenMicWithEchoCancellation() when
+  // this capture turns out to be unusable here.
+  const preferredConstraints: MediaStreamConstraints = { audio: A2DP_SAFE_AUDIO };
 
   let stream: MediaStream;
 
@@ -459,8 +466,7 @@ export async function requestMicrophone(): Promise<MediaStream> {
     }
   }
 
-  // Step 1b: in Bluetooth speaker mode, make sure we did not open the
-  // Bluetooth device's OWN microphone.
+  // Step 1b: make sure we did not open the Bluetooth device's OWN microphone.
   //
   // Chrome chooses a default input by itself, and a Bluetooth speaker or
   // earbuds that can take calls advertise a mic. Opening it drags the whole
@@ -471,11 +477,10 @@ export async function requestMicrophone(): Promise<MediaStream> {
   //
   // Labels are blank until permission has been granted, which is why this runs
   // after the first capture rather than before it. One retry only: if no
-  // built-in mic can be identified, the original stream is kept — a working
-  // mic on the wrong route beats no mic at all.
-  if (btSpeaker) {
-    stream = await preferBuiltInMic(stream);
-  }
+  // built-in mic can be identified the original stream is kept — a working mic
+  // on the wrong route beats no mic at all, and the probe catches it if that
+  // stream turns out to be unusable.
+  stream = await preferBuiltInMic(stream);
 
   liveMicStream = stream;
 
