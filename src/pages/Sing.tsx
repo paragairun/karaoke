@@ -101,6 +101,7 @@ import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setAudioSessionType, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import type { MicVerdict } from "@/lib/micProbe";
+import { holdAutoReload } from "@/lib/appVersion";
 import { Link } from "react-router-dom";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -282,6 +283,16 @@ const Sing = () => {
 
   // Keep screen awake while playing
   useWakeLock(isPlaying);
+
+  // Block the automatic reload that picks up a new deploy (see
+  // lib/appVersion.ts) for as long as a song is running. A reload mid-song
+  // throws away the performance, the recording and the score — far worse than
+  // running yesterday's build for another three minutes. The reload happens as
+  // soon as the song ends.
+  useEffect(() => {
+    if (!isPlaying) return;
+    return holdAutoReload('song in progress');
+  }, [isPlaying]);
 
   const trackDurationSecs = track?.duration ? parseDurationToSeconds(track.duration) ?? 0 : 0;
 

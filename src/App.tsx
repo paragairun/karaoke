@@ -35,6 +35,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
 import { ThemeProvider } from "@/hooks/useTheme";
 import { AuthCallbackGate } from "@/components/AuthCallbackGate";
+import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 
 // Legacy #/ links -> clean paths, before the router reads the URL.
 // "/#/party/AB12/queue" becomes "/party/AB12/queue". OAuth returns
@@ -105,6 +106,26 @@ const PartyQueue  = lazyWithReload(() => import("./pages/PartyQueue"));
 const NotFound    = lazyWithReload(() => import("./pages/NotFound"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
 
+// =============================================================================
+// AutoRefresh — picks up a new deploy without a manual reload.
+// =============================================================================
+// lazyWithReload above handles one half of a deploy landing under an open
+// page: navigating to a chunk whose hash no longer exists. It only fires when
+// someone navigates, though, and only for a page they had not already loaded.
+// Someone sitting on a page they have open — which is everyone testing a fix —
+// hits neither condition and keeps running yesterday's bundle indefinitely.
+//
+// This is the other half: the running build compares itself with the deployed
+// one and reloads when they differ. See lib/appVersion.ts for the mechanism
+// and for why a reload waits while a song is playing.
+//
+// Renders nothing; it exists because hooks need a component and App is not one
+// that can hold them.
+function AutoRefresh() {
+  useAutoRefresh();
+  return null;
+}
+
 // Minimal loading fallback — shown while a lazy chunk downloads.
 // Intentionally plain: the page's own UI takes over as soon as it's ready.
 function PageLoader() {
@@ -147,6 +168,7 @@ const App = () => (
   <ErrorBoundary>
     <ThemeProvider>
       <AuthProvider>
+        <AutoRefresh />
         <Toaster />
         <AuthCallbackGate>
           <BrowserRouter>
