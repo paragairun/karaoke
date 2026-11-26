@@ -100,7 +100,6 @@ import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInter
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
-import type { MicVerdict } from "@/lib/micProbe";
 import { holdAutoReload } from "@/lib/appVersion";
 import { Link } from "react-router-dom";
 
@@ -351,26 +350,6 @@ const Sing = () => {
     // runs inside vocal sections (see isInVocalSection). All scoring lives in
     // the hook's SessionScorer; this page only displays and submits it.
     scoringEnabled: scoringWindowOpen,
-    // Capture always starts on the path that lets a connected Bluetooth
-    // speaker keep the music. The two things that can go wrong with it have
-    // very different costs, so they say very different things.
-    onMicFallback: useCallback((verdict: MicVerdict) => {
-      if (verdict === 'bleed') {
-        // The speaker is KEPT here. Scoring switched to the threshold rule
-        // meant for a backing track in the mic, which is all that changed.
-        toast({
-          title: 'Sing close to the phone',
-          description: 'Your speaker is loud enough to reach the mic, so hold the phone near you while you sing.',
-        });
-        return;
-      }
-      // Only this one costs the speaker, and only after a silent capture has
-      // been reopened once already.
-      toast({
-        title: 'Switched to the phone speaker',
-        description: "Your mic wasn't picking anything up, so scoring needed a different setup.",
-      });
-    }, [toast]),
   });
   const totalScore = metrics.totalScore;
 
@@ -1348,7 +1327,7 @@ const Sing = () => {
           voiceThreshold: metrics.debug?.voiceThreshold, noiseFloor: metrics.debug?.noiseFloor,
           audioCtxState: metrics.debug?.audioCtxState,
           userVolumeRmsFloat: metrics.debug?.userVolumeRmsFloat, userFreqEnergyDb: metrics.debug?.userFreqEnergyDb,
-          routing, micVerdict: metrics.micVerdict,
+          routing,
         }} />
       )}
 

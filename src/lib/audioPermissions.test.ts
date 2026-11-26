@@ -4,8 +4,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   requestMicrophone,
   warmMicPermission,
-  reopenMicPlain,
-  reopenMicWithEchoCancellation,
   releaseMicStream,
 } from './audioPermissions';
 
@@ -58,6 +56,20 @@ beforeEach(() => {
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
+describe('the capture path has no way to tear down a live mic', () => {
+  it('exports nothing that reopens the microphone mid-song', async () => {
+    // reopenMicPlain and reopenMicWithEchoCancellation existed to remedy a
+    // capture the intro probe judged unusable. The probe declared a working
+    // mic dead whenever the room was quiet or the track opened softly, and the
+    // remedy then stopped that working mic and reopened it — twice, ending on
+    // an echo-cancelled capture. A mic that works must stay untouched for the
+    // length of the song.
+    const mod = await import('./audioPermissions');
+    expect(mod).not.toHaveProperty('reopenMicPlain');
+    expect(mod).not.toHaveProperty('reopenMicWithEchoCancellation');
+  });
+});
+
 describe('capture constraints', () => {
   it('always captures without the voice DSP, so a Bluetooth speaker keeps the music', async () => {
     // echoCancellation/noiseSuppression are what make Chrome capture through
@@ -78,50 +90,10 @@ describe('capture constraints', () => {
     // singing. Unrelated to routing, and must survive every change here.
     await requestMicrophone();
     expect(lastAudioConstraints()).toMatchObject({ autoGainControl: false });
-
-    releaseMicStream();
-    await reopenMicWithEchoCancellation();
-    expect(lastAudioConstraints()).toMatchObject({ autoGainControl: false });
   });
 
-  it('reopens on the Bluetooth-friendly path, with no device pinned', async () => {
-    // The first answer to a silent capture. requestMicrophone pins an input
-    // when it moves off a Bluetooth device's own mic, and that pinned device
-    // is itself a suspect — so this lets Chrome choose again on the same
-    // constraints, which costs the speaker nothing.
-    await reopenMicPlain();
 
-    expect(lastAudioConstraints()).toMatchObject({
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-    });
-    expect(lastAudioConstraints()).not.toHaveProperty('deviceId');
-  });
 
-  it('asks for echo cancellation only on the deliberate fallback', async () => {
-    // The remedy the probe reaches for when the A2DP-safe capture turns out to
-    // be unscoreable in this room. It costs the Bluetooth speaker, which is
-    // why nothing else may request it.
-    await reopenMicWithEchoCancellation();
-
-    expect(lastAudioConstraints()).toMatchObject({
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: false,
-    });
-  });
-
-  it('stops the running mic before reopening it', async () => {
-    // Two live captures on Android is how you end up recording from one device
-    // and routing to another.
-    await warmMicPermission();
-    const first = await getUserMedia.mock.results[0].value;
-
-    await reopenMicWithEchoCancellation();
-
-    expect(first.getAudioTracks()[0].stop).toHaveBeenCalled();
-  });
 });
 
 // ── Bluetooth microphone avoidance ──────────────────────────────────────────
@@ -179,6 +151,51 @@ describe('microphone choice', () => {
 
     const stream = await requestMicrophone();
     expect(stream.getAudioTracks()[0].label).toBe('Bluetooth headset');
+  });
+});
+
+describe('the audio session around a capture', () => {
+  it('has the recording session in place BEFORE asking for the mic, on iOS', async () => {
+    // iOS Safari — the only engine that implements navigator.audioSession —
+    // will not hand out a microphone unless the session is already a recording
+    // one at the moment getUserMedia is called. Setting it afterwards is too
+    // late, and setting 'playback' immediately before, which this briefly did,
+    // leaves Safari with no mic at all.
+    const order: string[] = [];
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',
+    });
+    Object.defineProperty(navigator, 'audioSession', {
+      configurable: true,
+      value: { set type(v: string) { order.push(`session:${v}`); } },
+    });
+    getUserMedia.mockImplementation(async () => { order.push('getUserMedia'); return fakeStream(); });
+
+    await requestMicrophone();
+
+    const sessionAt = order.indexOf('session:play-and-record');
+    const captureAt = order.indexOf('getUserMedia');
+    expect(sessionAt, 'no recording session was requested on iOS').toBeGreaterThanOrEqual(0);
+    expect(sessionAt).toBeLessThan(captureAt);
+  });
+
+  it('leaves the session alone on Android, where asking for one costs A2DP', async () => {
+    const seen: string[] = [];
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+    });
+    Object.defineProperty(navigator, 'audioSession', {
+      configurable: true,
+      value: { set type(v: string) { seen.push(v); } },
+    });
+
+    await requestMicrophone();
+
+    // A recording session is what moves a Bluetooth device to the HFP call
+    // profile. Nothing in the capture path may ask for one off iOS.
+    expect(seen).not.toContain('play-and-record');
   });
 });
 

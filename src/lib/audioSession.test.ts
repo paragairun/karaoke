@@ -23,7 +23,6 @@ beforeEach(() => {
 
 afterEach(() => {
   pretendPlatform(realUserAgent);
-  // @ts-expect-error — removing the stub again
   delete (navigator as unknown as { audioSession?: unknown }).audioSession;
 });
 

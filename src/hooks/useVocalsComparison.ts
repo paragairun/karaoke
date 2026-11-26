@@ -129,14 +129,11 @@
 // =============================================================================
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { MicProbe, describeVerdict, type MicVerdict } from '@/lib/micProbe';
 import {
   cleanupAudio,
   createAudioContext,
   formatMicrophoneError,
   requestMicrophone,
-  reopenMicPlain,
-  reopenMicWithEchoCancellation,
 } from '@/lib/audioPermissions';
 import {
   detectPitch,
@@ -147,6 +144,7 @@ import {
   type PitchContour,
   rmsFloat,
   dbEnergy,
+  VOICE_MIN_CLARITY,
   SessionScorer,
   type SessionSnapshot,
   type RatingLetter,
@@ -171,12 +169,6 @@ export interface VocalsComparisonMetrics {
   voicedFrames: number;
   refActiveFrames: number;
   noiseFloorSnapshot: number;
-  /**
-   * What the intro probe made of this capture. 'bleed' or 'dead' means the mic
-   * was reopened with echo cancellation, which costs a Bluetooth speaker its
-   * audio — the one thing here worth telling the singer about.
-   */
-  micVerdict: MicVerdict;
   debug?: {
     voiceThreshold: number;
     noiseFloor: number;
@@ -189,7 +181,7 @@ export interface VocalsComparisonMetrics {
 const EMPTY_METRICS: VocalsComparisonMetrics = {
   accuracy: null, flow: null, expression: null, totalScore: 0, rating: 'F', scoredFrames: 0,
   scoringNow: false, volume: 0, isVoiceDetected: false, referenceActive: false,
-  voicedFrames: 0, refActiveFrames: 0, noiseFloorSnapshot: 0, micVerdict: 'pending',
+  voicedFrames: 0, refActiveFrames: 0, noiseFloorSnapshot: 0,
 };
 
 interface UseVocalsComparisonOptions {
@@ -206,12 +198,6 @@ interface UseVocalsComparisonOptions {
   // it at the current song time (currentTime) instead of live detection on
   // the vocal stem. Songs without one keep live detection.
   referencePitchUrl?: string;
-  /**
-   * Fired once per song if the intro probe had to reopen the microphone with
-   * echo cancellation. Android gives up the Bluetooth speaker at that point,
-   * so the player says so rather than letting the music jump rooms silently.
-   */
-  onMicFallback?: (verdict: MicVerdict) => void;
 }
 
 // ─── Tuning constants ──────────────────────────────────────────────────────
@@ -262,7 +248,6 @@ const PIPELINE_STAGES = [
   'mic_permission',
   'mic_context_created',
   'mic_stream_connected',
-  'mic_fallback',
   'ref_url_received',
   'ref_audio_buffered',
   'ref_graph_connected',
@@ -423,11 +408,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
   const userSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const userStreamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
-  // Decides, during the song's intro, whether the Bluetooth-friendly capture
-  // can actually be scored in this room — see lib/micProbe.ts. One verdict per
-  // song; micSwapDoneRef makes sure the remedy runs at most once.
-  const micProbeRef = useRef(new MicProbe());
-  const micRecoveryAttemptRef = useRef(0);
   const noiseFloorRef = useRef(new NoiseFloorTracker()); // room noise, minimum statistics (vocalScoring.ts)
 
   // ── REFERENCE VOCALS graph — long lifecycle (survives stop/start, only torn
@@ -493,66 +473,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     console.log('[MIC] User stream connected to analyser graph');
     recordStage('mic_stream_connected', 'ok', 'mic stream wired to analyser');
   }, []);
-
-  // ─── [MIC] The probe's remedies ───────────────────────────────────────────
-  //
-  // Which remedy depends on WHAT the probe found, and the distinction is the
-  // whole point. An earlier version answered both findings by reopening with
-  // echo cancellation, which hands A2DP back to the phone — so a loud room
-  // cost the singer the Bluetooth speaker they had just paired. That is
-  // trading away the thing they asked for in order to fix the thing they did
-  // not ask about.
-  //
-  //   BLEED  The mic works; the room is loud. Nothing is reopened and the
-  //          speaker is kept. The scorer switches to the threshold rule meant
-  //          for a backing track in the capture (BLEED_VOICE_RATIO), which is
-  //          what lets singing register over music.
-  //
-  //   DEAD   No signal at all, so there is nothing to protect. Try once more
-  //          on the SAME Bluetooth-friendly constraints with no device pinned
-  //          — the pinned input is itself a suspect — and only if that is also
-  //          silent give up the speaker for echo cancellation.
-
-  const applyBleedMode = useCallback(() => {
-    // The floor the tracker learnt so far was measured through the music, and
-    // it is the right basis — only the ratio applied to it was wrong.
-    noiseFloorRef.current.setBleeding(true);
-    console.warn('[MIC] bleed: keeping the speaker, scoring adapted to the backing track');
-    recordStage('mic_fallback', 'warning', 'backing track in the mic — scoring adapted, speaker kept');
-    optionsRef.current.onMicFallback?.('bleed');
-  }, []);
-
-  const recoverFromDeadMic = useCallback(async () => {
-    // Attempt 1 keeps the speaker; attempt 2 is the one that costs it.
-    const attempt = ++micRecoveryAttemptRef.current;
-    if (attempt > 2) return;
-
-    const keepsSpeaker = attempt === 1;
-    recordStage('mic_fallback', 'warning',
-      keepsSpeaker ? 'no signal — reopening the mic' : 'still no signal — reopening with echo cancellation');
-
-    try {
-      const stream = keepsSpeaker ? await reopenMicPlain() : await reopenMicWithEchoCancellation();
-      userStreamRef.current = stream;
-      connectUserStream(stream);
-      // The old floor was learnt through a capture that is being replaced, and
-      // an echo-cancelled stream in particular is quieter by design — keeping
-      // the old floor would hold the voice threshold up for the rest of the
-      // song, reproducing the failure this is fixing.
-      noiseFloorRef.current.reset();
-      // Judge the new capture too: attempt 1 may be just as silent, and that
-      // is the only way attempt 2 is ever reached. Silence-only, because the
-      // singer may have started by now and a bleed reading would be measuring
-      // their voice.
-      micProbeRef.current.reset(true);
-      if (!keepsSpeaker) optionsRef.current.onMicFallback?.('dead');
-      console.log(`[MIC] Reopened (attempt ${attempt}):`, stream.getAudioTracks()[0]?.label);
-    } catch (e) {
-      console.error('[MIC] Reopen failed:', e);
-      recordStage('mic_fallback', 'failed', formatMicrophoneError(e));
-      setError(formatMicrophoneError(e));
-    }
-  }, [connectUserStream]);
 
   // ─── [REF] Step 1: buffer the reference Audio element (no AudioContext yet) ─
   //
@@ -903,8 +823,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     try {
       setError(null);
       noiseFloorRef.current.reset(); // re-learn the room each time the mic starts
-      micProbeRef.current.reset();   // and re-judge the capture: the speaker may have moved
-      micRecoveryAttemptRef.current = 0;
 
       console.log('[MIC] Requesting microphone...');
       recordStage('mic_permission', 'pending', 'requesting...');
@@ -997,38 +915,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         const contourHz = contour ? contourPitchAt(contour, optionsRef.current.currentTime ?? 0) : 0;
         if (contour) referenceActive = contourHz > 0;
 
-        // ── Is this capture scoreable? ──────────────────────────────────────
-        // Measured in the intro: the backing track is already playing and the
-        // reference vocal has not started, so whatever the mic hears is the
-        // room plus the speaker and not the singer. Once the reference goes
-        // active the window is over — anything after that could be a voice.
-        //
-        // The `playing` gate is what makes the measurement mean anything. The
-        // mic is opened before playback starts, and a quiet room before the
-        // music begins looks exactly like a dead stream: no signal, from a
-        // capture that is in fact fine. Sampling only while the track is
-        // actually playing is the difference between measuring bleed and
-        // measuring silence.
-        const probe = micProbeRef.current;
-        const playing = optionsRef.current.isPlaying !== false;
-        if (!probe.done && playing) {
-          // A silence-only probe keeps running past the first lyric: zero is
-          // zero whether or not anyone is singing, and it is the only way a
-          // reopened capture can be judged at all once the song is under way.
-          const windowOver = referenceActive && !probe.isDeadOnly;
-          const report = windowOver
-            ? probe.close(now)
-            : probe.update(userVolume, now);
-          if (report.verdict === 'dead' || report.verdict === 'bleed') {
-            console.warn('[MIC] probe:', report.verdict, {
-              floor: report.floor.toFixed(5), peak: report.peak.toFixed(5),
-              impliedThreshold: report.impliedThreshold.toFixed(5), samples: report.samples,
-            });
-            if (report.verdict === 'bleed') applyBleedMode();
-            else void recoverFromDeadMic();
-          }
-        }
-
         // ── Score this frame ────────────────────────────────────────────────
         // You count as singing only if loud enough AND clearly pitched: room
         // noise, typing and clicks are aperiodic and fail the clarity test.
@@ -1040,10 +926,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         if (scoringOpen && referenceActive && loudEnough) {
           const p = detectPitch(timeFloat, userAudioCtxRef.current.sampleRate);
           userClarity = p.clarity;
-          // Clarity bar follows the conditions: music bleeding into the mic
-          // drags YIN's clarity down without the voice being any less present,
-          // so holding out for the quiet-room figure rejects real singing.
-          if (p.hz > 0 && p.clarity >= noiseFloorRef.current.minClarity) userPitch = p.hz;
+          if (p.hz > 0 && p.clarity >= VOICE_MIN_CLARITY) userPitch = p.hz;
         }
         const isVoiceDetected = loudEnough && (userPitch > 0 || !(scoringOpen && referenceActive));
         const scoringNow = scoringOpen && referenceActive && userPitch > 0;
@@ -1064,7 +947,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             userVol: userVolume.toFixed(4), noiseFloor: noiseFloorRef.current.floor.toFixed(4),
             voiceThreshold: voiceThreshold.toFixed(4), loudEnough, userClarity: userClarity.toFixed(2),
             voiceDetected: isVoiceDetected,
-            micVerdict: micProbeRef.current.verdictNow,
             refSource: contour ? 'melody' : 'live', refVol: refVolume.toFixed(4), refActive: referenceActive, scoringOpen,
             userPitch: userPitch.toFixed(1), refPitch: refPitch.toFixed(1),
             accuracy: snap.accuracy?.toFixed(1) ?? '-', flow: snap.flow?.toFixed(1) ?? '-',
@@ -1086,7 +968,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             scoringNow, volume: userVolume, isVoiceDetected, referenceActive,
             voicedFrames: snap.voicedFrames, refActiveFrames: snap.refActiveFrames,
             noiseFloorSnapshot: noiseFloorRef.current.floor,
-            micVerdict: micProbeRef.current.verdictNow,
             debug: {
               voiceThreshold,
               noiseFloor: noiseFloorRef.current.floor,
@@ -1113,7 +994,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       recordStage('mic_permission', 'failed', `error: ${(err as Error)?.message ?? String(err)}`);
       setHasPermission(false);
     }
-  }, [connectUserStream, bufferReferenceAudio, connectReferenceGraph, applyBleedMode, recoverFromDeadMic]);
+  }, [connectUserStream, bufferReferenceAudio, connectReferenceGraph]);
 
   // ─── stopAnalysis: closes ONLY the mic graph. Reference graph survives. ───
 

@@ -149,46 +149,6 @@ export function releaseMicStream(): void {
   liveMicStream = null;
 }
 
-/**
- * Re-opens the microphone on the A2DP-safe path, with NO device pinned.
- *
- * The first remedy for a capture that produced no signal at all. requestMicrophone
- * pins a specific input when it moves capture off a Bluetooth device's own
- * microphone, and that pinned device is itself a candidate for the silence —
- * enumerateDevices on Android hands out IDs that open without error and then
- * deliver nothing. Letting Chrome choose again, on the same Bluetooth-friendly
- * constraints, costs nothing and keeps the speaker.
- */
-export async function reopenMicPlain(): Promise<MediaStream> {
-  releaseMicStream();
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: A2DP_SAFE_AUDIO });
-  liveMicStream = stream;
-  console.log('[audio] Mic reopened, no device pinned:', stream.getAudioTracks()[0]?.label);
-  return stream;
-}
-
-/**
- * Re-opens the microphone with echo cancellation on, replacing whatever is
- * running. The caller rewires its analyser graph to the returned stream.
- *
- * THE LAST RESORT, and it has a real cost: Android gives up A2DP the moment
- * this capture opens, so the backing track leaves the Bluetooth speaker. It is
- * reached only when the A2DP-safe capture has twice produced no signal at all
- * — a mic that hears nothing scores nothing, so there is nothing left to
- * protect by then.
- *
- * A loud room is NOT a reason to come here. The scorer adapts to bleed instead
- * (see BLEED_VOICE_RATIO), because taking the speaker away to fix scoring
- * trades away the thing the singer actually asked for.
- */
-export async function reopenMicWithEchoCancellation(): Promise<MediaStream> {
-  releaseMicStream();
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: ECHO_CANCELLED_AUDIO });
-  liveMicStream = stream;
-  console.log('[audio] Mic reopened with echo cancellation:', stream.getAudioTracks()[0]?.label);
-  return stream;
-}
-
 // ─── Audio session: this is a MEDIA app ───────────────────────────────────────
 //
 // THE BUG THIS SECTION EXISTS TO PREVENT
@@ -522,10 +482,15 @@ export async function requestMicrophone(): Promise<MediaStream> {
   }
 
   // Step 1: reset audio session before acquiring mic (iOS routing dance)
-  // Pinned to a media session, NOT 'auto'. Under 'auto' the user agent picks
-  // from what the page is doing, and a live microphone track resolves to a
-  // recording session — which is the whole problem. See the section above.
-  setMediaSession();
+  // iOS Safari will not hand out a microphone unless the session is already
+  // a recording one when getUserMedia is called. Setting it afterwards is too
+  // late, and setting 'playback' here instead — which this did briefly — left
+  // Safari with a playback session at the moment of capture and no mic at all.
+  //
+  // On every other engine this does nothing: Chromium has not implemented
+  // navigator.audioSession, so there is no session to set and nothing here
+  // influences routing either way.
+  setRecordingSessionIfRequired();
 
   // Capture WITHOUT the voice DSP, always. That is what keeps Android on A2DP
   // and the music on a connected Bluetooth speaker; see the note at the top of
@@ -573,10 +538,7 @@ export async function requestMicrophone(): Promise<MediaStream> {
 
   liveMicStream = stream;
 
-  // Step 2: iOS needs a recording session once the stream exists, and only
-  // iOS gets one. On Android this is a no-op by design — escalating here is
-  // what put a car head unit into its call interface with no audio at all.
-  setRecordingSessionIfRequired();
+  // The session was set before the capture, not after — see the call above.
 
   // Log track details for debugging
   try {
