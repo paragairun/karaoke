@@ -189,17 +189,80 @@ export async function reopenMicWithEchoCancellation(): Promise<MediaStream> {
   return stream;
 }
 
-// ─── iOS Audio Session ────────────────────────────────────────────────────────
+// ─── Audio session: this is a MEDIA app ───────────────────────────────────────
+//
+// THE BUG THIS SECTION EXISTS TO PREVENT
+// --------------------------------------
+// The Sing page used to set audioSession.type = 'play-and-record' on mount —
+// before any playback, before any microphone, on every platform. That line was
+// written for iOS Safari, which needs a play-and-record session to open a mic
+// at all. Then Chrome on Android shipped navigator.audioSession, and the same
+// line started declaring to Android that this page is a RECORDING app.
+//
+// Android obliges. It sets up a communication audio session, and a Bluetooth
+// device in a communication session is negotiated on HFP — the hands-free CALL
+// profile — not A2DP. Connected to a car, that showed up exactly as it sounds:
+// the car opened its phone-call interface, and because no call was actually in
+// progress, there was no audio from the car OR the phone. A music app that
+// never touches audioSession (any streaming site) stays on 'playback', gets
+// A2DP, and the car shows its media player.
+//
+// The W3C Audio Session spec is unambiguous about what these types mean:
+// 'playback' is "used for video or music playback, podcasts, etc." and is what
+// HTMLMediaElement defaults to; 'play-and-record' is "used for recording
+// audio", and microphone tracks default to it. In 'auto', "an active
+// play-and-record element takes precedence over an active playback element" —
+// which is why 'auto' is no safer than asking for play-and-record once a mic
+// is open.
+//
+// THE RULE
+// --------
+// This app is a media player that happens to listen. Its resting session type
+// is 'playback', and it is pinned there rather than left on 'auto', because
+// 'auto' plus a live mic resolves to a recording session on its own.
+//
+// Only iOS Safari escalates, and only while a mic is actually open, because
+// there it is the difference between having a microphone and not. Everywhere
+// else escalation is refused outright — not by a caller remembering to check,
+// but here, so that the next person to reach for play-and-record cannot
+// reintroduce the car bug by calling a function that looks available.
 
-export function setAudioSessionType(type: AudioSessionType): void {
-  if ('audioSession' in navigator && (navigator as any).audioSession) {
-    try {
-      (navigator as any).audioSession.type = type;
-      console.log(`[audio] audioSession.type = ${type}`);
-    } catch (e) {
-      console.log(`[audio] Could not set audioSession.type to ${type}:`, e);
-    }
+function applySessionType(type: AudioSessionType): void {
+  const nav = navigator as unknown as { audioSession?: { type: string } };
+  if (!nav.audioSession) return;   // not implemented here; nothing to do
+  try {
+    nav.audioSession.type = type;
+    console.log(`[audio] audioSession.type = ${type}`);
+  } catch (e) {
+    console.log(`[audio] Could not set audioSession.type to ${type}:`, e);
   }
+}
+
+/**
+ * Declares this page a music player. Call it on entering any screen that plays
+ * audio, before playback starts.
+ *
+ * This is what keeps a Bluetooth speaker or a car head unit on A2DP, showing a
+ * media interface rather than a call screen.
+ */
+export function setMediaSession(): void {
+  applySessionType('playback');
+}
+
+/**
+ * Escalates to a recording session — on iOS Safari only.
+ *
+ * iOS will not give a page a microphone alongside media playback without it.
+ * Android does not need it (the capture constraints in this file are what let
+ * Chrome record without disturbing media routing) and is actively harmed by
+ * it, so on Android this does nothing at all and says so once.
+ */
+export function setRecordingSessionIfRequired(): void {
+  if (!isIOS()) {
+    console.log('[audio] Staying on a playback session: recording sessions move Bluetooth to the call profile');
+    return;
+  }
+  applySessionType('play-and-record');
 }
 
 // ─── Routing diagnostics ──────────────────────────────────────────────────────
@@ -303,10 +366,11 @@ export function getAudioContextClass(): typeof AudioContext | null {
 }
 
 /**
- * Kept although nothing reads it today: the constraint branch that used it was
- * removed when capture became uniform, but the iOS audio-session dance below
- * is the kind of thing that needs it back the moment Safari behaves
- * differently again. Exported so it is not dead code to the linter.
+ * True on iPhone/iPad Safari, including the iPad's desktop-mode user agent.
+ *
+ * The one platform difference that still matters in this file: iOS is the only
+ * place a recording audio session is permitted, because it is the only place a
+ * microphone cannot be had without one.
  */
 export function isIOS(): boolean {
   const ua = navigator.userAgent || '';
@@ -458,7 +522,10 @@ export async function requestMicrophone(): Promise<MediaStream> {
   }
 
   // Step 1: reset audio session before acquiring mic (iOS routing dance)
-  setAudioSessionType('auto');
+  // Pinned to a media session, NOT 'auto'. Under 'auto' the user agent picks
+  // from what the page is doing, and a live microphone track resolves to a
+  // recording session — which is the whole problem. See the section above.
+  setMediaSession();
 
   // Capture WITHOUT the voice DSP, always. That is what keeps Android on A2DP
   // and the music on a connected Bluetooth speaker; see the note at the top of
@@ -506,8 +573,10 @@ export async function requestMicrophone(): Promise<MediaStream> {
 
   liveMicStream = stream;
 
-  // Step 2: kick to play-and-record AFTER acquiring stream (iOS routing)
-  setAudioSessionType('play-and-record');
+  // Step 2: iOS needs a recording session once the stream exists, and only
+  // iOS gets one. On Android this is a no-op by design — escalating here is
+  // what put a car head unit into its call interface with no audio at all.
+  setRecordingSessionIfRequired();
 
   // Log track details for debugging
   try {
@@ -574,9 +643,11 @@ export async function cleanupAudio(
     }
   }
 
-  // Reset iOS audio session when fully done
+  // Back to a plain media session when the mic is done with. Not 'auto':
+  // leaving the choice to the user agent is what this file exists to avoid,
+  // and a page with no mic is a music player.
   if (sharedAudioContextRefCount === 0) {
-    setAudioSessionType('auto');
+    setMediaSession();
   }
 }
 

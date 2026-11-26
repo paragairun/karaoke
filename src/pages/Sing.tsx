@@ -99,7 +99,7 @@ import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from 
 import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
-import { setAudioSessionType, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
+import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import type { MicVerdict } from "@/lib/micProbe";
 import { holdAutoReload } from "@/lib/appVersion";
 import { Link } from "react-router-dom";
@@ -391,7 +391,12 @@ const Sing = () => {
   const isTestPlayerMode = new URLSearchParams(window.location.search).has('testPlayer');
 
   // ── Audio session type ──────────────────────────────────────────────────────
-  useEffect(() => { setAudioSessionType('play-and-record'); }, []);
+  // Declare this a music player, not a recording app. Asking for a recording
+  // session here — which this line used to do, on every platform, before
+  // anything had even played — is what made a Bluetooth car head unit open its
+  // phone-call interface and play nothing at all. See the audio session
+  // section in lib/audioPermissions.ts.
+  useEffect(() => { setMediaSession(); }, []);
 
   // ── MediaSession API ────────────────────────────────────────────────────────
   // MediaSession does NOT support volumechange — the spec deliberately excludes
@@ -1551,7 +1556,12 @@ const Sing = () => {
       {/* ── Lyrics ── */}
       <div className="flex-1 flex flex-col items-center justify-center px-4 py-6 overflow-hidden min-h-0">
         <div className="w-full max-w-4xl flex flex-col items-center gap-6">
-          {lyrics.length > 0 && (
+          {/* Shown when lyrics are missing as well as when they are wrong.
+              These used to be gated on lyrics.length > 0, which hid them in
+              the one case where they are needed most: a song whose lyrics
+              never arrived has nothing to refresh and nowhere to upload from,
+              so the controls looked like they had been taken away. */}
+          {(lyrics.length > 0 || lyricsNotFound) && (
             <div className="flex items-center gap-2 flex-wrap justify-center">
               <button
                 type="button"
@@ -1561,7 +1571,9 @@ const Sing = () => {
                 className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground rounded-full px-3 py-1 border border-border hover:bg-muted transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 {refreshingLyrics ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                {refreshingLyrics ? 'Refreshing lyrics…' : 'Wrong lyrics? Refresh'}
+                {refreshingLyrics
+                  ? 'Refreshing lyrics…'
+                  : lyricsNotFound ? 'Search again for lyrics' : 'Wrong lyrics? Refresh'}
               </button>
               <a
                 href="https://lrclibup.boidu.dev/"
