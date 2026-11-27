@@ -332,3 +332,70 @@
   backdrop-filter: blur(12px);
   border: 1px solid hsl(var(--border) / 0.5);
 }
+
+/* ─── Landscape and TV layout ───────────────────────────────────────────────
+ *
+ * The Sing page is a fixed-height column — header, lyrics, controls — with
+ * overflow-hidden. On a phone held sideways that leaves roughly 360px of
+ * height, and the chrome squeezes the lyrics to nothing and CLIPS them rather
+ * than scrolling. So this is a bug fix before it is a feature: data-compact
+ * is set whenever the viewport is short and landscape, cast or not.
+ *
+ * data-tv adds to it. Mirroring a phone to a TV shows exactly what the phone
+ * shows, so the only way to fill a television is for the phone itself to be
+ * landscape — and then the type has to suit a room rather than a hand. It is
+ * a manual toggle because a phone cannot reliably detect that it is being
+ * mirrored: Chromecast captures display 0, so no second display exists for
+ * the system to report.
+ */
+
+[data-sing-root][data-compact="on"] [data-sing-chrome="header"] {
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+}
+
+[data-sing-root][data-compact="on"] [data-sing-chrome="content"] {
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+
+[data-sing-root][data-compact="on"] [data-sing-chrome="stack"] {
+  gap: 0.5rem;
+}
+
+[data-sing-root][data-compact="on"] [data-sing-chrome="panel"] {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}
+
+/* Lyric helpers and the timing banner are for someone holding the phone.
+ * On a screen across the room they are unreadable clutter taking the height
+ * the lyrics need. */
+[data-sing-root][data-tv="on"] [data-sing-chrome="helpers"] {
+  display: none;
+}
+
+/* The lyrics column is capped at max-w-4xl (896px) for reading at arm's
+ * length. On a television that leaves a narrow strip down the middle with
+ * dead space either side, and forces the type smaller than the room needs to
+ * avoid wrapping. Give it almost the full width instead. */
+[data-sing-root][data-tv="on"] [data-sing-chrome="stack"] {
+  max-width: 92vw;
+}
+
+/* Type sized for a room, not a hand. Deliberately overrides the Tailwind
+ * sizes on the element rather than swapping classes, so the grapheme spans
+ * inside — which carry the highlight colours — are untouched. */
+[data-sing-root][data-tv="on"] [data-sing-lyric="current"] {
+  font-size: clamp(2.25rem, 6.5vw, 6rem);
+  line-height: 1.35;
+}
+
+[data-sing-root][data-tv="on"] [data-sing-lyric="other"] {
+  font-size: clamp(1.25rem, 3.5vw, 3.25rem);
+  line-height: 1.35;
+}
+
+/* line-height stays generous at every size: Devanagari and other Indic
+ * scripts hang mātrās above and below the baseline, and a tighter leading
+ * makes the two lyric lines collide. */

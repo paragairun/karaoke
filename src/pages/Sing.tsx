@@ -80,7 +80,7 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save, Cast } from "lucide-react";
+import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save, Cast, Tv } from "lucide-react";
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
@@ -335,6 +335,48 @@ const Sing = () => {
   // getUserMedia. Read once per mount: switching capture mid-song would mean
   // tearing down a working microphone, which is a mistake this file has made
   // before.
+  // ── TV / landscape layout ────────────────────────────────────────────────
+  // Two ways in, one result. Rotating the phone has to compress the chrome
+  // whether or not anything is cast: the page is a fixed-height column with
+  // overflow-hidden, so at ~360px tall the header, score and controls squeeze
+  // the lyrics to nothing and CLIP rather than scroll. That was a bug before
+  // casting existed.
+  //
+  // TV mode is the deliberate version, for when the screen is being mirrored
+  // or the browser is on a TV: same compression, plus type sized to be read
+  // from across a room rather than at arm's length. It is a manual toggle
+  // because a phone cannot reliably tell it is being mirrored — Chromecast
+  // mirrors display 0, so there is no second display for the system to
+  // report — and a false positive would rearrange the screen mid-song.
+  const [tvMode, setTvMode] = useState(() => {
+    try { return localStorage.getItem('kp_tv_mode') === '1'; } catch { return false; }
+  });
+
+  const toggleTvMode = useCallback(() => {
+    setTvMode(on => {
+      const next = !on;
+      try { localStorage.setItem('kp_tv_mode', next ? '1' : '0'); } catch { /* private mode */ }
+      return next;
+    });
+  }, []);
+
+  const [shortLandscape, setShortLandscape] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(orientation: landscape) and (max-height: 540px)');
+    const apply = () => setShortLandscape(query.matches);
+    apply();
+    // addListener is the Safari <14 spelling; both are kept because this page
+    // is opened on a lot of old phones.
+    if (query.addEventListener) query.addEventListener('change', apply);
+    else query.addListener(apply);
+    return () => {
+      if (query.removeEventListener) query.removeEventListener('change', apply);
+      else query.removeListener(apply);
+    };
+  }, []);
+
+  const compactLayout = tvMode || shortLandscape;
+
   // Shown only in the app, and only on a build that has the plugin. There is
   // no equivalent on the web: a page cannot open the system cast picker.
   const [canCast, setCanCast] = useState(false);
@@ -1357,7 +1399,12 @@ const Sing = () => {
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className={`${isDark ? 'dark' : ''} h-[100dvh] bg-background flex flex-col overflow-hidden`}>
+    <div
+      data-sing-root
+      data-compact={compactLayout ? 'on' : undefined}
+      data-tv={tvMode ? 'on' : undefined}
+      className={`${isDark ? 'dark' : ''} h-[100dvh] bg-background flex flex-col overflow-hidden`}
+    >
 
       {showAudioDebug && (
         <AudioDebugOverlay debug={{
@@ -1375,7 +1422,7 @@ const Sing = () => {
       )}
 
       {/* ── Header ── */}
-      <header className="glass border-b border-border px-3 py-2 flex items-center gap-2 shrink-0">
+      <header data-sing-chrome="header" className="glass border-b border-border px-3 py-2 flex items-center gap-2 shrink-0">
         <Button variant="ghost" size="icon" onClick={() => handleBackAttempt(() => leaveSing())}>
           <ArrowLeft className="w-5 h-5" />
         </Button>
@@ -1386,6 +1433,20 @@ const Sing = () => {
         {/* Opens the system cast picker — it cannot start mirroring itself,
             which is why the label says "Cast to TV" rather than promising to
             do it. Hidden on the web and on an APK without the plugin. */}
+        {/* TV mode is shown everywhere, not just in the app: a laptop plugged
+            into a TV, or a browser running on a smart TV, needs it just as
+            much as a mirrored phone, and neither involves casting. */}
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={toggleTvMode}
+          title={tvMode ? 'Leave TV mode' : 'TV mode — bigger lyrics for a screen across the room'}
+          aria-label="TV mode"
+          aria-pressed={tvMode}
+          className={tvMode ? 'text-primary' : undefined}
+        >
+          <Tv className="w-5 h-5" />
+        </Button>
         {canCast && (
           <Button variant="ghost" size="icon" onClick={handleCast} title="Cast to TV" aria-label="Cast to TV">
             <Cast className="w-5 h-5" />
@@ -1584,15 +1645,15 @@ const Sing = () => {
       </Dialog>
 
       {/* ── Lyrics ── */}
-      <div className="flex-1 flex flex-col items-center justify-center px-4 py-6 overflow-hidden min-h-0">
-        <div className="w-full max-w-4xl flex flex-col items-center gap-6">
+      <div data-sing-chrome="content" className="flex-1 flex flex-col items-center justify-center px-4 py-6 overflow-hidden min-h-0">
+        <div data-sing-chrome="stack" className="w-full max-w-4xl flex flex-col items-center gap-6">
           {/* Shown when lyrics are missing as well as when they are wrong.
               These used to be gated on lyrics.length > 0, which hid them in
               the one case where they are needed most: a song whose lyrics
               never arrived has nothing to refresh and nowhere to upload from,
               so the controls looked like they had been taken away. */}
           {(lyrics.length > 0 || lyricsNotFound) && (
-            <div className="flex items-center gap-2 flex-wrap justify-center">
+            <div data-sing-chrome="helpers" className="flex items-center gap-2 flex-wrap justify-center">
               <button
                 type="button"
                 onClick={handleRefreshLyrics}
@@ -1663,7 +1724,7 @@ const Sing = () => {
               const highlighted = isCurrent ? Math.floor(lineProgress * chars.length) : isPast ? chars.length : 0;
 
               return (
-                <div key={actualIndex} className={`text-center transition-all duration-300 w-full ${
+                <div key={actualIndex} data-sing-lyric={isCurrent ? 'current' : 'other'} className={`text-center transition-all duration-300 w-full ${
                   isCurrent
                     ? 'text-4xl md:text-5xl font-bold scale-100 opacity-100 leading-normal'
                     : 'text-2xl md:text-3xl opacity-50 scale-95 leading-normal'
@@ -1681,7 +1742,7 @@ const Sing = () => {
       </div>
 
       {/* ── Bottom panel: score + controls ── */}
-      <div className="glass border-t border-border px-4 pt-3 pb-3 shrink-0">
+      <div data-sing-chrome="panel" className="glass border-t border-border px-4 pt-3 pb-3 shrink-0">
 
         {/* Score row: metrics left | score centre | rating right */}
         <div className="flex items-end justify-between mb-3 max-w-4xl mx-auto">
