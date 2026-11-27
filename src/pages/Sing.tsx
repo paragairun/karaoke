@@ -80,7 +80,7 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save } from "lucide-react";
+import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save, Cast } from "lucide-react";
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
@@ -101,6 +101,7 @@ import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
+import { canOpenCastPicker, openCastPicker } from "@/lib/nativeCast";
 import { Link } from "react-router-dom";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -334,6 +335,24 @@ const Sing = () => {
   // getUserMedia. Read once per mount: switching capture mid-song would mean
   // tearing down a working microphone, which is a mistake this file has made
   // before.
+  // Shown only in the app, and only on a build that has the plugin. There is
+  // no equivalent on the web: a page cannot open the system cast picker.
+  const [canCast, setCanCast] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    canOpenCastPicker().then(ok => { if (alive) setCanCast(ok); });
+    return () => { alive = false; };
+  }, []);
+
+  const handleCast = useCallback(async () => {
+    if (await openCastPicker()) return;
+    toast({
+      title: 'Casting unavailable',
+      description: "This device has no screen casting settings. Try the cast tile in your phone's quick settings.",
+      variant: 'destructive',
+    });
+  }, [toast]);
+
   const useNativeMic = useMemo(
     () => new URLSearchParams(window.location.search).has('nativeMic'),
     [],
@@ -1364,6 +1383,14 @@ const Sing = () => {
           <h1 className="font-semibold text-sm truncate">{track?.title || 'Loading...'}</h1>
           <p className="text-xs text-muted-foreground truncate">{track?.artist}</p>
         </div>
+        {/* Opens the system cast picker — it cannot start mirroring itself,
+            which is why the label says "Cast to TV" rather than promising to
+            do it. Hidden on the web and on an APK without the plugin. */}
+        {canCast && (
+          <Button variant="ghost" size="icon" onClick={handleCast} title="Cast to TV" aria-label="Cast to TV">
+            <Cast className="w-5 h-5" />
+          </Button>
+        )}
       </header>
 
       {/* ── Separation wait screen ──

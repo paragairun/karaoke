@@ -9,6 +9,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
+import in.karaokeparty.app.cast.KaraokeCastPlugin;
 import in.karaokeparty.app.mic.KaraokeMicPlugin;
 
 // =============================================================================
@@ -62,6 +63,10 @@ public class MainActivity extends BridgeActivity {
         // optional and falls back to getUserMedia when an older build has no
         // implementation. See src/lib/nativeMic.ts.
         registerPlugin(KaraokeMicPlugin.class);
+
+        // Opens the system cast picker. It cannot start mirroring itself — no
+        // app can — it only saves the person hunting through Quick Settings.
+        registerPlugin(KaraokeCastPlugin.class);
 
         super.onCreate(savedInstanceState);
 
