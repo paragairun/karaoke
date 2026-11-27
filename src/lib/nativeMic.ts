@@ -58,6 +58,17 @@ export interface NativeMicInfo {
   unprocessedSupported?: boolean;
   /** Permission state the plugin reported, for the debug panel. */
   hasPermission?: string;
+  /**
+   * Whether any input device can actually hear the room.
+   *
+   * False on an Android TV whose only input is a loopback of its own output.
+   * AudioRecord would initialise there and return silence forever, so this is
+   * the difference between "no microphone on this device" and a song that
+   * scores zero with no explanation.
+   */
+  hasUsableMic?: boolean;
+  /** Input device types present, for diagnostics. */
+  inputs?: string;
 }
 
 export interface NativeMicFrame {

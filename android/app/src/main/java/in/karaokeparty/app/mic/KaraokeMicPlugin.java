@@ -1,6 +1,7 @@
 package in.karaokeparty.app.mic;
 
 import android.Manifest;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
@@ -107,7 +108,68 @@ public class KaraokeMicPlugin extends Plugin {
         result.put("hopSamples", HOP_SAMPLES);
         result.put("unprocessedSupported", unprocessedSupported());
         result.put("hasPermission", getPermissionState(MIC_ALIAS).toString());
+        result.put("hasUsableMic", hasUsableMic());
+        result.put("inputs", describeInputs());
         call.resolve(result);
+    }
+
+    /**
+     * Whether any input device can actually hear the room.
+     *
+     * This exists because of Android TV. AudioRecord initialises perfectly
+     * happily on a TV and then returns silence forever, because the only
+     * input present is REMOTE_SUBMIX — a loopback of the TV's own output, not
+     * a microphone. BUILTIN_MIC can even appear in the audio policy config
+     * while being unavailable in practice, and remote-control microphones are
+     * generally reserved for the Assistant rather than exposed to apps.
+     *
+     * A successful AudioRecord init does not establish that anything is being
+     * heard, so the device list is checked instead, and the app can say "no
+     * microphone here" rather than scoring zero for a song and leaving the
+     * singer to guess why.
+     *
+     * Written as an exclusion list rather than an allow list: new microphone
+     * types keep being added (BLE headsets, and so on), and the handful of
+     * inputs that are definitely NOT a microphone is the stable half.
+     */
+    private boolean hasUsableMic() {
+        try {
+            final AudioManager am = (AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am == null) return false;
+
+            for (AudioDeviceInfo device : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                switch (device.getType()) {
+                    case AudioDeviceInfo.TYPE_REMOTE_SUBMIX:  // a loopback of our own output
+                    case AudioDeviceInfo.TYPE_TELEPHONY:
+                    case AudioDeviceInfo.TYPE_FM_TUNER:
+                        continue;
+                    default:
+                        return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            // Unknown rather than absent: let the capture attempt decide.
+            Log.w(TAG, "Could not enumerate input devices", e);
+            return true;
+        }
+    }
+
+    /** Input device types present, for the debug panel. */
+    private String describeInputs() {
+        try {
+            final AudioManager am = (AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am == null) return "unknown";
+
+            final StringBuilder sb = new StringBuilder();
+            for (AudioDeviceInfo device : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                if (sb.length() > 0) sb.append(",");
+                sb.append(device.getType());
+            }
+            return sb.length() == 0 ? "none" : sb.toString();
+        } catch (Exception e) {
+            return "unknown";
+        }
     }
 
     /**
@@ -159,6 +221,14 @@ public class KaraokeMicPlugin extends Plugin {
             // the first cleanly, and a second AudioRecord on the same device
             // is how you end up recording silence.
             call.resolve(describeCapture());
+            return;
+        }
+
+        if (!hasUsableMic()) {
+            // Android TV with no accessible microphone. Opening AudioRecord
+            // anyway would succeed and deliver silence, which reads to the
+            // singer as "scoring is broken".
+            call.reject("This device has no microphone the app can use");
             return;
         }
 
