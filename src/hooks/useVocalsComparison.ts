@@ -130,6 +130,14 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
+  DelayTracker,
+  LiveEnvelope,
+  envelopeOf,
+  estimateDelay,
+  ENVELOPE_HZ,
+  WINDOW_MS,
+} from '@/lib/latencyCalibration';
+import {
   FrameWindow,
   probeNativeMic,
   startNativeMic,
@@ -177,6 +185,12 @@ export interface VocalsComparisonMetrics {
   refActiveFrames: number;
   noiseFloorSnapshot: number;
   /**
+   * Measured output latency in ms — how far behind the player's clock the room
+   * actually is. 0 means uncalibrated (no envelope, or no confident
+   * measurement yet), not that the delay is zero.
+   */
+  outputDelayMs: number;
+  /**
    * What the native Android capture is doing, or null when the browser mic is
    * the source — which is every web visit and every APK without the plugin.
    */
@@ -200,7 +214,7 @@ export interface VocalsComparisonMetrics {
 const EMPTY_METRICS: VocalsComparisonMetrics = {
   accuracy: null, flow: null, expression: null, totalScore: 0, rating: 'F', scoredFrames: 0,
   scoringNow: false, volume: 0, isVoiceDetected: false, referenceActive: false,
-  voicedFrames: 0, refActiveFrames: 0, noiseFloorSnapshot: 0,
+  voicedFrames: 0, refActiveFrames: 0, noiseFloorSnapshot: 0, outputDelayMs: 0,
 };
 
 interface UseVocalsComparisonOptions {
@@ -226,6 +240,23 @@ interface UseVocalsComparisonOptions {
    * so the default path is exactly what it was.
    */
   preferNativeMic?: boolean;
+  /**
+   * The backing track being played, for output-latency calibration.
+   *
+   * Scoring compares the singer against a melody contour indexed by
+   * audio.currentTime — the element's DECODE position. That stands in for
+   * when the sound reaches the room only while it comes out of the phone
+   * (20–50 ms). Through a Bluetooth speaker it is 150–250 ms, and the singer
+   * sings to what they HEAR, so everything they sing lands that late against
+   * the contour it is scored against. Notes last 200–500 ms, so they end up
+   * compared with the next note.
+   *
+   * Given this URL, the hook decodes the track once, keeps a 100 Hz loudness
+   * envelope, and correlates it against what the mic hears to MEASURE the
+   * delay — then reads the contour that much earlier. Omit it and the offset
+   * stays zero, which is exactly today's behaviour.
+   */
+  backingTrackUrl?: string;
 }
 
 // ─── Tuning constants ──────────────────────────────────────────────────────
@@ -444,6 +475,14 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
   const nativeRateRef = useRef(0);
   const nativeFramesRef = useRef(0);
   const nativeInfoRef = useRef<NativeMicInfo | null>(null);
+  // Output-latency calibration. All of it is inert until a confident
+  // measurement arrives, so a song with no envelope — or a mic that cannot
+  // hear the speaker — scores exactly as it did before this existed.
+  const trackEnvelopeRef = useRef<Float32Array | null>(null);
+  const trackEnvelopeUrlRef = useRef<string | null>(null);
+  const micEnvelopeRef = useRef<LiveEnvelope | null>(null);
+  const delayTrackerRef = useRef(new DelayTracker());
+  const lastDelayEstimateAtRef = useRef(0);
   const noiseFloorRef = useRef(new NoiseFloorTracker()); // room noise, minimum statistics (vocalScoring.ts)
 
   // ── REFERENCE VOCALS graph — long lifecycle (survives stop/start, only torn
@@ -854,11 +893,68 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
 
   // ─── startAnalysis: mic permission + both graphs ready ─────────────────────
 
+  // ─── [LATENCY] The backing track's loudness envelope ─────────────────────
+  //
+  // Decoded once per song, kept as 100 Hz RMS — 24,000 floats for a four
+  // minute track, under 100 KB — and the decoded audio is thrown away
+  // immediately.
+  //
+  // Two deliberate choices here. The decode goes through an OfflineAudioContext
+  // at 16 kHz, because decodeAudioData resamples to the context's rate: a
+  // four-minute stereo track at 44.1 kHz is an 80 MB AudioBuffer, which is a
+  // real problem on a cheap phone, and 7 MB at 16 kHz is not. And it fetches
+  // the URL separately rather than tapping the playing element, because
+  // routing playback through WebAudio is what would hand a Bluetooth speaker
+  // back to the phone — the whole thing this is in service of. The file is
+  // already in the HTTP cache from playing it, so the fetch is nearly free.
+  useEffect(() => {
+    const url = options.backingTrackUrl;
+    if (!url) { trackEnvelopeRef.current = null; trackEnvelopeUrlRef.current = null; return; }
+    if (trackEnvelopeUrlRef.current === url) return;
+
+    let cancelled = false;
+    trackEnvelopeUrlRef.current = url;
+    trackEnvelopeRef.current = null;
+
+    (async () => {
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const encoded = await response.arrayBuffer();
+        if (cancelled) return;
+
+        const OfflineCtx = window.OfflineAudioContext
+          ?? (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+        if (!OfflineCtx) return;
+
+        const offline = new OfflineCtx(1, 1, 16000);
+        const buffer = await offline.decodeAudioData(encoded);
+        if (cancelled) return;
+
+        trackEnvelopeRef.current = envelopeOf(buffer.getChannelData(0), buffer.sampleRate);
+        console.log(`[LATENCY] Track envelope ready: ${trackEnvelopeRef.current.length} steps ` +
+          `(${(trackEnvelopeRef.current.length / ENVELOPE_HZ).toFixed(0)}s)`);
+      } catch (e) {
+        // No calibration is a known outcome, not a failure: the offset stays
+        // zero and scoring behaves as it always has.
+        console.info('[LATENCY] Could not build the track envelope; timing stays uncalibrated:', e);
+        if (!cancelled) trackEnvelopeUrlRef.current = null;
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [options.backingTrackUrl]);
+
   const startAnalysis = useCallback(async () => {
     console.log('[HOOK] startAnalysis called');
     try {
       setError(null);
       noiseFloorRef.current.reset(); // re-learn the room each time the mic starts
+      // The delay belongs to this playback session: the speaker may have
+      // changed, or the song may now be coming out of the phone.
+      delayTrackerRef.current.reset();
+      micEnvelopeRef.current = null;
+      lastDelayEstimateAtRef.current = 0;
 
       // ── Native capture, when this build can and the caller asked ───────
       // The point of it: Chrome's getUserMedia captures through Android's
@@ -992,6 +1088,36 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
 
         const userVolume = nativeLive ? userRms : Math.max(userRms, userDbE * 0.4);
 
+        // ── Output latency ──────────────────────────────────────────────────
+        // Feed this frame's level into the mic envelope, and every half second
+        // ask how far behind the track the room is. The answer is applied to
+        // the contour lookup below; until a measurement is accepted it stays
+        // zero, which is the behaviour this had before calibration existed.
+        const trackEnvelope = trackEnvelopeRef.current;
+        if (trackEnvelope && optionsRef.current.isPlaying !== false) {
+          if (!micEnvelopeRef.current) micEnvelopeRef.current = new LiveEnvelope(WINDOW_MS / 1000, now);
+          micEnvelopeRef.current.push(userVolume, now);
+
+          if (now - lastDelayEstimateAtRef.current >= 500) {
+            lastDelayEstimateAtRef.current = now;
+            const micWindow = micEnvelopeRef.current.window();
+            if (micWindow) {
+              // The track index matching the END of the mic window is simply
+              // where the player thinks it is: the delay is what we are
+              // solving for, so it must not be assumed here.
+              const trackEnd = Math.round((optionsRef.current.currentTime ?? 0) * ENVELOPE_HZ);
+              const estimate = estimateDelay(micWindow, trackEnvelope, trackEnd);
+              const before = delayTrackerRef.current.delayMs;
+              const after = delayTrackerRef.current.offer(estimate);
+              if (estimate.accepted && Math.abs(after - before) > 5) {
+                console.log(`[LATENCY] Output delay ${after.toFixed(0)}ms ` +
+                  `(measured ${estimate.delayMs.toFixed(0)}, peak ${estimate.peak.toFixed(2)}, ` +
+                  `ratio ${estimate.ratio.toFixed(2)})`);
+              }
+            }
+          }
+        }
+
         // Room noise floor (5th percentile of the last 10 s) and the level a
         // sound must exceed to be considered at all.
         noiseFloorRef.current.update(userVolume, now);
@@ -1012,8 +1138,14 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         }
         // Reference melody, when loaded, replaces live detection for both
         // "is the singer singing" and the singer's pitch.
+        // The singer sings along to what they HEAR, which left the player
+        // delayMs ago — so the note they are aiming at is the one the contour
+        // held then, not the one it holds now. Zero until measured.
+        const outputDelaySec = delayTrackerRef.current.delayMs / 1000;
         const contour = contourRef.current;
-        const contourHz = contour ? contourPitchAt(contour, optionsRef.current.currentTime ?? 0) : 0;
+        const contourHz = contour
+          ? contourPitchAt(contour, Math.max(0, (optionsRef.current.currentTime ?? 0) - outputDelaySec))
+          : 0;
         if (contour) referenceActive = contourHz > 0;
 
         // ── Score this frame ────────────────────────────────────────────────
@@ -1069,6 +1201,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             scoringNow, volume: userVolume, isVoiceDetected, referenceActive,
             voicedFrames: snap.voicedFrames, refActiveFrames: snap.refActiveFrames,
             noiseFloorSnapshot: noiseFloorRef.current.floor,
+            outputDelayMs: delayTrackerRef.current.delayMs,
             nativeMic: nativeInfoRef.current ? {
               active: true,
               source: nativeInfoRef.current.source,

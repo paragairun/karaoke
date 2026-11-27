@@ -13,6 +13,11 @@ type Debug = {
   audioCtxState?: string;
   userVolumeRmsFloat?: number;
   userFreqEnergyDb?: number;
+  /**
+   * Measured output latency in ms. 0 means uncalibrated, not zero delay —
+   * through a Bluetooth speaker a real reading is 150–250 ms.
+   */
+  outputDelayMs?: number;
   routing?: AudioRoutingInfo | null;
   /**
    * What the native capture is doing, when ?nativeMic=1 is on. This is how the
@@ -49,6 +54,7 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
     `rmsFloat       ${fmt(debug.userVolumeRmsFloat)}`,
     `freqDb         ${fmt(debug.userFreqEnergyDb)}`,
     `refActive      ${!!debug.referenceActive}`,
+    `outputDelay    ${typeof debug.outputDelayMs === "number" ? debug.outputDelayMs.toFixed(0) + "ms" : "-"}`,
     debug.micError ? `micError       ${debug.micError}` : null,
     debug.nativeMic ? [
       `--- native mic ---`,
@@ -112,6 +118,13 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
           <div className="flex justify-between"><span className="text-muted-foreground">rmsFloat</span><span>{fmt(debug.userVolumeRmsFloat)}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">freqDb</span><span>{fmt(debug.userFreqEnergyDb)}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">refActive</span><span>{String(!!debug.referenceActive)}</span></div>
+          {/* Measured, not assumed. 0 means no confident measurement yet —
+              through a Bluetooth speaker a real reading is 150-250ms. */}
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">outputDelay</span>
+            <span>{typeof debug.outputDelayMs === "number" && debug.outputDelayMs > 0
+              ? `${debug.outputDelayMs.toFixed(0)}ms` : "uncalibrated"}</span>
+          </div>
           {/* Native capture — the Android plugin, when ?nativeMic=1 is on.
               `source` naming "unprocessed" means Android was never asked for
               the voice path, which is the whole reason a car head unit can

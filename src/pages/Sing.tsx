@@ -366,6 +366,10 @@ const Sing = () => {
     // the web and on an APK without the plugin, so the default path is
     // untouched until this has been confirmed on a real car.
     preferNativeMic: useNativeMic,
+    // What is actually coming out of the speakers, for latency calibration.
+    // The instrumental is the stem being played; without it the timing offset
+    // stays zero and scoring behaves exactly as before.
+    backingTrackUrl: separatedAudio?.instrumentalUrl,
   });
   const totalScore = metrics.totalScore;
 
@@ -1344,6 +1348,7 @@ const Sing = () => {
           audioCtxState: metrics.debug?.audioCtxState,
           userVolumeRmsFloat: metrics.debug?.userVolumeRmsFloat, userFreqEnergyDb: metrics.debug?.userFreqEnergyDb,
           routing,
+          outputDelayMs: metrics.outputDelayMs,
           // Only present when ?nativeMic=1 produced a native capture, so an
           // absent block means the browser mic is in use.
           nativeMic: metrics.nativeMic,
