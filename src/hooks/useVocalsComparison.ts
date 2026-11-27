@@ -128,6 +128,29 @@
 //     silent). A frame also needs a clearly pitched sound (YIN clarity).
 // =============================================================================
 
+// =============================================================================
+// THE RULE FOR THIS FILE
+// =============================================================================
+// Anything new that touches the audio path ships OFF BY DEFAULT, behind a URL
+// flag, until it has been confirmed on a real device with a real speaker.
+//
+// This is written here because the rule was learnt the hard way, more than
+// once. Unit tests, typecheck and a clean build all pass while playback is
+// silent on a phone: the failures that matter here are about devices,
+// routing, bandwidth and timing, and none of those exist in CI. The most
+// recent example cost a working app — latency calibration downloaded the
+// backing track a second time to measure it, which starved playback on a
+// phone, and nothing in the test suite could have seen it.
+//
+// Current optional features and their flags:
+//   ?nativeMic=1     capture through the Android plugin instead of
+//                    getUserMedia (lib/nativeMic.ts)
+//   ?latencyCalib=1  measure output latency and offset the melody contour
+//                    (lib/latencyCalibration.ts)
+//
+// With no flags set, this hook does what it did before either existed.
+// =============================================================================
+
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   DelayTracker,

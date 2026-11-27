@@ -400,6 +400,23 @@ const Sing = () => {
     [],
   );
 
+  // OFF BY DEFAULT, and it stays that way until it has been confirmed on a
+  // real device with a real speaker.
+  //
+  // Latency calibration needs the backing track's loudness envelope, which
+  // means downloading the instrumental A SECOND TIME and decoding it — while
+  // the <audio> element is still streaming that same file and the scoring
+  // loop is running. On a phone that is enough to starve playback: the track
+  // never buffers and nothing comes out of the speaker or the phone.
+  //
+  // The measurement itself is sound and tested. Paying for it with a second
+  // download of the file already playing is not, so it is opt-in until the
+  // envelope can be built without competing with playback.
+  const useLatencyCalibration = useMemo(
+    () => new URLSearchParams(window.location.search).has('latencyCalib'),
+    [],
+  );
+
   const {
     isActive: isMicActive,
     metrics,
@@ -427,10 +444,11 @@ const Sing = () => {
     // the web and on an APK without the plugin, so the default path is
     // untouched until this has been confirmed on a real car.
     preferNativeMic: useNativeMic,
-    // What is actually coming out of the speakers, for latency calibration.
-    // The instrumental is the stem being played; without it the timing offset
-    // stays zero and scoring behaves exactly as before.
-    backingTrackUrl: separatedAudio?.instrumentalUrl,
+    // Only when explicitly asked for — see useLatencyCalibration above.
+    // Without a URL the hook builds no envelope, measures nothing, and leaves
+    // the timing offset at zero, which is exactly the behaviour that shipped
+    // before calibration existed.
+    backingTrackUrl: useLatencyCalibration ? separatedAudio?.instrumentalUrl : undefined,
   });
   const totalScore = metrics.totalScore;
 
