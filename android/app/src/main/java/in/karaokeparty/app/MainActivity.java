@@ -9,6 +9,8 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
+import in.karaokeparty.app.mic.KaraokeMicPlugin;
+
 // =============================================================================
 // MainActivity.java — KaraokeParty
 // =============================================================================
@@ -41,6 +43,26 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // Layer 0: the native microphone, registered BEFORE super.onCreate.
+        //
+        // Capacitor discovers plugins that arrive as npm packages by itself;
+        // one living in this app's own source has to be named here, and the
+        // bridge is built during super.onCreate, so registering afterwards is
+        // too late — the plugin would simply not exist to JavaScript.
+        //
+        // Why it exists: Chrome's getUserMedia captures through Android's
+        // voice path, which forces a connected Bluetooth device onto the
+        // hands-free CALL profile. A car head unit then shows a phone-call
+        // interface and plays nothing at all. KaraokeMicPlugin uses
+        // AudioRecord with the UNPROCESSED source instead, which never asks
+        // for that path, so media playback stays on A2DP while recording.
+        //
+        // The web bundle is loaded live from karaokeparty.in and is often
+        // newer than this APK, so the JavaScript treats the plugin as
+        // optional and falls back to getUserMedia when an older build has no
+        // implementation. See src/lib/nativeMic.ts.
+        registerPlugin(KaraokeMicPlugin.class);
+
         super.onCreate(savedInstanceState);
 
         // Layer 1: request the OS-level microphone permission up front,

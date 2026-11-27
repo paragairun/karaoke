@@ -14,6 +14,20 @@ type Debug = {
   userVolumeRmsFloat?: number;
   userFreqEnergyDb?: number;
   routing?: AudioRoutingInfo | null;
+  /**
+   * What the native capture is doing, when ?nativeMic=1 is on. This is how the
+   * Bluetooth question gets answered from a phone in a car: `source` says
+   * which AudioRecord source opened, and `frames` climbing says audio is
+   * genuinely arriving rather than the plugin merely having started.
+   */
+  nativeMic?: {
+    active: boolean;
+    source?: string;
+    captureRate?: number;
+    sampleRate?: number;
+    unprocessedSupported?: boolean;
+    frames?: number;
+  } | null;
 };
 
 export function AudioDebugOverlay({ debug }: { debug: Debug }) {
@@ -36,6 +50,15 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
     `freqDb         ${fmt(debug.userFreqEnergyDb)}`,
     `refActive      ${!!debug.referenceActive}`,
     debug.micError ? `micError       ${debug.micError}` : null,
+    debug.nativeMic ? [
+      `--- native mic ---`,
+      `active         ${debug.nativeMic.active}`,
+      `source         ${debug.nativeMic.source ?? "-"}`,
+      `captureRate    ${debug.nativeMic.captureRate ?? "-"}`,
+      `analysisRate   ${debug.nativeMic.sampleRate ?? "-"}`,
+      `unprocessed    ${debug.nativeMic.unprocessedSupported ?? "-"}`,
+      `frames         ${debug.nativeMic.frames ?? 0}`,
+    ].join("\n") : null,
     debug.routing ? [
       `--- routing ---`,
       `mic            ${debug.routing.trackLabel ?? "-"}`,
@@ -89,6 +112,32 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
           <div className="flex justify-between"><span className="text-muted-foreground">rmsFloat</span><span>{fmt(debug.userVolumeRmsFloat)}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">freqDb</span><span>{fmt(debug.userFreqEnergyDb)}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">refActive</span><span>{String(!!debug.referenceActive)}</span></div>
+          {/* Native capture — the Android plugin, when ?nativeMic=1 is on.
+              `source` naming "unprocessed" means Android was never asked for
+              the voice path, which is the whole reason a car head unit can
+              stay on its media player. `frames` climbing is the proof audio
+              is actually arriving, not just that the plugin started. */}
+          {debug.nativeMic && (
+            <div className="mt-2 pt-2 border-t border-border space-y-1">
+              <p className="text-muted-foreground">native mic</p>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">source</span>
+                <span className={debug.nativeMic.active ? "font-medium" : "text-destructive font-medium"}>
+                  {debug.nativeMic.active ? (debug.nativeMic.source ?? "?") : "not active"}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">rate</span>
+                <span>
+                  {debug.nativeMic.captureRate ?? "-"} → {debug.nativeMic.sampleRate ?? "-"} Hz
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">frames</span>
+                <span>{debug.nativeMic.frames ?? 0}</span>
+              </div>
+            </div>
+          )}
           {/* Routing — which mic was opened and which constraints stuck.
               A Bluetooth-looking mic label means the headset has left A2DP
               for the call profile, and the music cannot be on it. */}

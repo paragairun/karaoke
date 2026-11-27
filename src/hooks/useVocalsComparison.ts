@@ -130,6 +130,13 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
+  FrameWindow,
+  probeNativeMic,
+  startNativeMic,
+  stopNativeMic,
+  type NativeMicInfo,
+} from '@/lib/nativeMic';
+import {
   cleanupAudio,
   createAudioContext,
   formatMicrophoneError,
@@ -169,6 +176,18 @@ export interface VocalsComparisonMetrics {
   voicedFrames: number;
   refActiveFrames: number;
   noiseFloorSnapshot: number;
+  /**
+   * What the native Android capture is doing, or null when the browser mic is
+   * the source — which is every web visit and every APK without the plugin.
+   */
+  nativeMic?: {
+    active: boolean;
+    source?: string;
+    captureRate?: number;
+    sampleRate?: number;
+    unprocessedSupported?: boolean;
+    frames: number;
+  } | null;
   debug?: {
     voiceThreshold: number;
     noiseFloor: number;
@@ -198,6 +217,15 @@ interface UseVocalsComparisonOptions {
   // it at the current song time (currentTime) instead of live detection on
   // the vocal stem. Songs without one keep live detection.
   referencePitchUrl?: string;
+  /**
+   * Capture through the Android app's native microphone instead of
+   * getUserMedia — see lib/nativeMic.ts for why that is the only way a
+   * Bluetooth speaker or car head unit keeps the music.
+   *
+   * Opt-in, and silently ignored on the web and on an APK without the plugin,
+   * so the default path is exactly what it was.
+   */
+  preferNativeMic?: boolean;
 }
 
 // ─── Tuning constants ──────────────────────────────────────────────────────
@@ -408,6 +436,14 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
   const userSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const userStreamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  // Native capture state. nativeWindowRef holds the most recent samples in
+  // one contiguous block, because that is what detectPitch needs and the
+  // plugin sends 512-sample hops.
+  const nativeWindowRef = useRef(new FrameWindow());
+  const nativeLevelRef = useRef(0);
+  const nativeRateRef = useRef(0);
+  const nativeFramesRef = useRef(0);
+  const nativeInfoRef = useRef<NativeMicInfo | null>(null);
   const noiseFloorRef = useRef(new NoiseFloorTracker()); // room noise, minimum statistics (vocalScoring.ts)
 
   // ── REFERENCE VOCALS graph — long lifecycle (survives stop/start, only torn
@@ -824,13 +860,53 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       setError(null);
       noiseFloorRef.current.reset(); // re-learn the room each time the mic starts
 
+      // ── Native capture, when this build can and the caller asked ───────
+      // The point of it: Chrome's getUserMedia captures through Android's
+      // voice path, which drags a connected Bluetooth device onto the
+      // hands-free call profile — a car head unit then shows a phone-call
+      // screen and plays nothing. The plugin's AudioRecord never asks for
+      // that path, so playback stays on A2DP.
+      //
+      // probeNativeMic returns null on the web and on an APK predating the
+      // plugin, and then this falls straight through to getUserMedia.
+      nativeInfoRef.current = null;
+      nativeFramesRef.current = 0;
+      nativeLevelRef.current = 0;
+      nativeRateRef.current = 0;
+      nativeWindowRef.current.reset();
+
+      if (optionsRef.current.preferNativeMic) {
+        try {
+          const info = await startNativeMic(frame => {
+            nativeWindowRef.current.push(frame.samples);
+            nativeLevelRef.current = frame.level;
+            nativeRateRef.current = frame.sampleRate;
+            nativeFramesRef.current++;
+          });
+          if (info) {
+            nativeInfoRef.current = info;
+            setHasPermission(true);
+            console.log('[MIC] Native capture active:', info);
+            recordStage('mic_permission', 'ok', `native: ${info.source ?? 'unknown'} @ ${info.sampleRate} Hz`);
+          }
+        } catch (e) {
+          // The plugin is present but the mic would not open. Falling through
+          // to getUserMedia is better than no scoring at all, even though it
+          // costs the Bluetooth routing.
+          console.warn('[MIC] Native capture failed; falling back to getUserMedia:', e);
+          recordStage('mic_permission', 'warning', 'native capture failed, using the browser mic');
+        }
+      }
+
       console.log('[MIC] Requesting microphone...');
       recordStage('mic_permission', 'pending', 'requesting...');
-      const stream = await requestMicrophone();
+      const stream = nativeInfoRef.current ? null : await requestMicrophone();
       userStreamRef.current = stream;
-      setHasPermission(true);
-      console.log('[MIC] Granted:', stream.getAudioTracks()[0]?.label);
-      recordStage('mic_permission', 'ok', `granted: ${stream.getAudioTracks()[0]?.label ?? 'unknown device'}`);
+      if (stream) {
+        setHasPermission(true);
+        console.log('[MIC] Granted:', stream.getAudioTracks()[0]?.label);
+        recordStage('mic_permission', 'ok', `granted: ${stream.getAudioTracks()[0]?.label ?? 'unknown device'}`);
+      }
 
       console.log('[MIC] Creating user AudioContext (mic singleton)...');
       const ctx = await createAudioContext();
@@ -846,7 +922,11 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       analyser.maxDecibels = -10;
       userAnalyserRef.current = analyser;
 
-      connectUserStream(stream);
+      // Native capture has no MediaStream to wire: the samples arrive as
+      // events. The analyser above is still created, because the loop's guard
+      // and the reference graph both expect it to exist — it simply has
+      // nothing connected to its input in that case.
+      if (stream) connectUserStream(stream);
 
       // Reference audio: buffer if not done yet, then connect its dedicated graph.
       const url = optionsRef.current.vocalsUrl;
@@ -885,11 +965,32 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         const now = performance.now();
 
         // ── Your mic ────────────────────────────────────────────────────────
-        userAnalyserRef.current.getFloatTimeDomainData(timeFloat);
-        userAnalyserRef.current.getFloatFrequencyData(freqDb);
-        const userRms = rmsFloat(timeFloat);
-        const userDbE = dbEnergy(freqDb);
-        const userVolume = Math.max(userRms, userDbE * 0.4);
+        // Two possible sources, and only the analyser path has frequency data:
+        // the native plugin sends time-domain samples only, so there is no
+        // spectral energy term to take the max against. That costs nothing —
+        // userDbE existed to catch quiet-but-present signals the RMS of a
+        // short window underreads, and the native level is measured over the
+        // full-rate block before filtering, which is strictly better.
+        const nativeLive = nativeInfoRef.current !== null;
+        let userRms: number;
+        let userDbE = 0;
+        let analysisRate: number;
+        let analysisSamples: Float32Array | null;
+
+        if (nativeLive) {
+          analysisSamples = nativeWindowRef.current.latest();
+          analysisRate = nativeRateRef.current || 16000;
+          userRms = nativeLevelRef.current;
+        } else {
+          userAnalyserRef.current.getFloatTimeDomainData(timeFloat);
+          userAnalyserRef.current.getFloatFrequencyData(freqDb);
+          analysisSamples = timeFloat;
+          analysisRate = userAudioCtxRef.current.sampleRate;
+          userRms = rmsFloat(timeFloat);
+          userDbE = dbEnergy(freqDb);
+        }
+
+        const userVolume = nativeLive ? userRms : Math.max(userRms, userDbE * 0.4);
 
         // Room noise floor (5th percentile of the last 10 s) and the level a
         // sound must exceed to be considered at all.
@@ -923,8 +1024,8 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         const scoringOpen = optionsRef.current.scoringEnabled !== false && optionsRef.current.isPlaying !== false;
         let userPitch = 0;
         let userClarity = 0;
-        if (scoringOpen && referenceActive && loudEnough) {
-          const p = detectPitch(timeFloat, userAudioCtxRef.current.sampleRate);
+        if (scoringOpen && referenceActive && loudEnough && analysisSamples) {
+          const p = detectPitch(analysisSamples, analysisRate);
           userClarity = p.clarity;
           if (p.hz > 0 && p.clarity >= VOICE_MIN_CLARITY) userPitch = p.hz;
         }
@@ -968,6 +1069,14 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             scoringNow, volume: userVolume, isVoiceDetected, referenceActive,
             voicedFrames: snap.voicedFrames, refActiveFrames: snap.refActiveFrames,
             noiseFloorSnapshot: noiseFloorRef.current.floor,
+            nativeMic: nativeInfoRef.current ? {
+              active: true,
+              source: nativeInfoRef.current.source,
+              captureRate: nativeInfoRef.current.captureRate,
+              sampleRate: nativeRateRef.current || nativeInfoRef.current.sampleRate,
+              unprocessedSupported: nativeInfoRef.current.unprocessedSupported,
+              frames: nativeFramesRef.current,
+            } : null,
             debug: {
               voiceThreshold,
               noiseFloor: noiseFloorRef.current.floor,
@@ -1000,6 +1109,17 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
 
   const stopAnalysis = useCallback(() => {
     if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+
+    // Native capture, if it was running. Fire-and-forget: the plugin stops its
+    // own reader thread and releases the device, and nothing here needs to
+    // wait for it. Leaving it running would hold the microphone — and its
+    // recording indicator — for the life of the app.
+    if (nativeInfoRef.current) {
+      nativeInfoRef.current = null;
+      nativeWindowRef.current.reset();
+      nativeLevelRef.current = 0;
+      void stopNativeMic().catch(e => console.warn('[MIC] Native stop failed:', e));
+    }
 
     // cleanupAudio() closes the SHARED MIC SINGLETON ONLY. The reference
     // audio's dedicated context (refAudioCtxRef) is never passed here and

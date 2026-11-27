@@ -74,7 +74,7 @@
 //     production build, so that URL pointed at karaokeparty.in itself.
 // =============================================================================
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -330,6 +330,15 @@ const Sing = () => {
   const firstLyricTime = lyrics.length ? lyrics[0].time : null;
   const scoringWindowOpen = isInVocalSection(currentTime, vocalIntervals, firstLyricTime);
 
+  // ?nativeMic=1 — capture through the Android app's AudioRecord rather than
+  // getUserMedia. Read once per mount: switching capture mid-song would mean
+  // tearing down a working microphone, which is a mistake this file has made
+  // before.
+  const useNativeMic = useMemo(
+    () => new URLSearchParams(window.location.search).has('nativeMic'),
+    [],
+  );
+
   const {
     isActive: isMicActive,
     metrics,
@@ -350,6 +359,13 @@ const Sing = () => {
     // runs inside vocal sections (see isInVocalSection). All scoring lives in
     // the hook's SessionScorer; this page only displays and submits it.
     scoringEnabled: scoringWindowOpen,
+    // Opt-in for now, via ?nativeMic=1. Captures through the Android app's
+    // own AudioRecord instead of getUserMedia, which is what lets a Bluetooth
+    // speaker or a car head unit keep the music — Chrome's capture forces the
+    // hands-free call profile and a car then plays nothing at all. Ignored on
+    // the web and on an APK without the plugin, so the default path is
+    // untouched until this has been confirmed on a real car.
+    preferNativeMic: useNativeMic,
   });
   const totalScore = metrics.totalScore;
 
@@ -1328,6 +1344,9 @@ const Sing = () => {
           audioCtxState: metrics.debug?.audioCtxState,
           userVolumeRmsFloat: metrics.debug?.userVolumeRmsFloat, userFreqEnergyDb: metrics.debug?.userFreqEnergyDb,
           routing,
+          // Only present when ?nativeMic=1 produced a native capture, so an
+          // absent block means the browser mic is in use.
+          nativeMic: metrics.nativeMic,
         }} />
       )}
 

@@ -1,0 +1,275 @@
+// @vitest-environment jsdom
+// Needs atob, which decodePcmFrame uses.
+import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import {
+  decodePcmFrame,
+  probeNativeMic,
+  startNativeMic,
+  stopNativeMic,
+  ANALYSIS_GAIN,
+  __resetNativeMicForTest,
+} from './nativeMic';
+
+// ─── The cross-language contract ──────────────────────────────────────────────
+//
+// This exact base64 string is asserted on the Java side too, in
+// android/app/src/test/java/in/karaokeparty/app/mic/MicFramesTest.java
+// (packsLittleEndian). Samples 0x0102 and -2, little-endian, are the bytes
+// 02 01 FE FF, which base64 to "AgH+/w==".
+//
+// Testing both halves against the same literal is the only thing that catches
+// a byte-order mismatch, because one does not throw: it produces
+// plausible-looking noise that scores badly for reasons nobody can see.
+
+const CONTRACT_BASE64 = 'AgH+/w==';
+
+describe('decodePcmFrame', () => {
+  it('decodes the same bytes the Java encoder produces', () => {
+    const frame = decodePcmFrame(CONTRACT_BASE64, 1);
+
+    expect(frame).toHaveLength(2);
+    expect(frame[0]).toBeCloseTo(0x0102 / 32768, 9);
+    expect(frame[1]).toBeCloseTo(-2 / 32768, 9);
+  });
+
+  it('sign-extends, so loud negative samples are not read as huge positives', () => {
+    // 0x8000 is -32768, the most negative sample there is. Read as unsigned it
+    // becomes +32768 — a full-scale phase inversion on every negative peak,
+    // which wrecks pitch detection without ever looking broken.
+    const bytes = new Uint8Array([0x00, 0x80, 0xff, 0x7f]);   // -32768, +32767
+    const base64 = btoa(String.fromCharCode(...bytes));
+
+    const frame = decodePcmFrame(base64, 1);
+
+    expect(frame[0]).toBeCloseTo(-1, 6);
+    expect(frame[1]).toBeCloseTo(32767 / 32768, 6);
+  });
+
+  it('applies the same gain the web capture path uses', () => {
+    // useVocalsComparison puts a GainNode of 10 in front of its analyser, and
+    // every threshold in the scorer is calibrated against that boosted signal.
+    // Native frames arriving unboosted would sit a factor of ten below the
+    // voice gate and never register as singing.
+    const plain = decodePcmFrame(CONTRACT_BASE64, 1);
+    const boosted = decodePcmFrame(CONTRACT_BASE64);
+
+    expect(ANALYSIS_GAIN).toBe(10);
+    expect(boosted[0]).toBeCloseTo(plain[0] * ANALYSIS_GAIN, 9);
+  });
+
+  it('does not clamp, because the web path does not either', () => {
+    // A GainNode produces values above 1.0 and the analyser sees them.
+    // Clamping here would make native quieter than web at exactly the moments
+    // that score highest.
+    const bytes = new Uint8Array([0xff, 0x7f]);   // +32767
+    const frame = decodePcmFrame(btoa(String.fromCharCode(...bytes)));
+
+    expect(frame[0]).toBeGreaterThan(9);
+  });
+
+  it('returns an empty frame for an empty string', () => {
+    expect(decodePcmFrame('')).toHaveLength(0);
+  });
+
+  it('ignores a trailing odd byte rather than inventing a sample', () => {
+    // Three bytes is one and a half samples. Reading the half would append a
+    // sample built from one byte and whatever charCodeAt returns past the end.
+    const frame = decodePcmFrame(btoa(String.fromCharCode(0x01, 0x02, 0x03)), 1);
+    expect(frame).toHaveLength(1);
+  });
+});
+
+// ─── Availability ─────────────────────────────────────────────────────────────
+
+const frameHandlers: Array<(e: { pcm: string; rms: number; seq: number; sampleRate: number }) => void> = [];
+let fakePlugin: Record<string, ReturnType<typeof vi.fn>>;
+let isNative = true;
+let removeSpy: ReturnType<typeof vi.fn>;
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { isNativePlatform: () => isNative },
+  registerPlugin: () => fakePlugin,
+}));
+
+beforeEach(() => {
+  __resetNativeMicForTest();
+  frameHandlers.length = 0;
+  isNative = true;
+  removeSpy = vi.fn().mockResolvedValue(undefined);
+  fakePlugin = {
+    isAvailable: vi.fn().mockResolvedValue({ available: true, sampleRate: 16000, hopSamples: 512, unprocessedSupported: true }),
+    start: vi.fn().mockResolvedValue({ source: 'unprocessed', captureRate: 16000, sampleRate: 16000, hopSamples: 512 }),
+    stop: vi.fn().mockResolvedValue(undefined),
+    addListener: vi.fn(async (_event: string, handler: never) => {
+      frameHandlers.push(handler as never);
+      return { remove: removeSpy };
+    }),
+  };
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('probeNativeMic', () => {
+  it('reports what the plugin supports', async () => {
+    const info = await probeNativeMic();
+    expect(info).toMatchObject({ sampleRate: 16000, hopSamples: 512 });
+  });
+
+  it('returns null on the web, so the caller uses getUserMedia', async () => {
+    isNative = false;
+    expect(await probeNativeMic()).toBeNull();
+  });
+
+  it('returns null on an APK older than the plugin', async () => {
+    // server.url means this JavaScript ships independently of the APK and is
+    // usually newer than it. A build without the native implementation must
+    // degrade to the web path, not throw on the way into a song.
+    fakePlugin.isAvailable.mockRejectedValue(new Error('not implemented'));
+    expect(await probeNativeMic()).toBeNull();
+  });
+
+  it('returns null when the plugin says it is unavailable', async () => {
+    fakePlugin.isAvailable.mockResolvedValue({ available: false });
+    expect(await probeNativeMic()).toBeNull();
+  });
+
+  it('asks only once', async () => {
+    await probeNativeMic();
+    await probeNativeMic();
+    expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── Capture ──────────────────────────────────────────────────────────────────
+
+describe('startNativeMic', () => {
+  it('delivers decoded frames with the level already scaled', async () => {
+    const frames: unknown[] = [];
+    const info = await startNativeMic(f => frames.push(f));
+
+    expect(info).toMatchObject({ source: 'unprocessed' });
+
+    frameHandlers[0]({ pcm: CONTRACT_BASE64, rms: 0.02, seq: 7, sampleRate: 16000 });
+
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ seq: 7, sampleRate: 16000 });
+    // The level is scaled the same way the samples are, or the voice gate and
+    // the samples it gates on would disagree.
+    expect((frames[0] as { level: number }).level).toBeCloseTo(0.02 * ANALYSIS_GAIN, 9);
+    expect((frames[0] as { samples: Float32Array }).samples).toHaveLength(2);
+  });
+
+  it('returns null on the web without starting anything', async () => {
+    isNative = false;
+    expect(await startNativeMic(() => {})).toBeNull();
+    expect(fakePlugin.start).not.toHaveBeenCalled();
+  });
+
+  it('stops any previous capture first', async () => {
+    // Two AudioRecords on one device is how you end up recording silence.
+    await startNativeMic(() => {});
+    await startNativeMic(() => {});
+    expect(fakePlugin.stop).toHaveBeenCalled();
+  });
+
+  it('detaches the listener if start fails', async () => {
+    // A listener left on a capture that never started makes the next start
+    // believe one is already running.
+    fakePlugin.start.mockRejectedValue(new Error('mic busy'));
+
+    await expect(startNativeMic(() => {})).rejects.toThrow('mic busy');
+    expect(removeSpy).toHaveBeenCalled();
+  });
+
+  it('falls back to the reported rate when an event omits it', async () => {
+    const frames: Array<{ sampleRate: number }> = [];
+    await startNativeMic(f => frames.push(f));
+
+    frameHandlers[0]({ pcm: CONTRACT_BASE64, rms: 0.01, seq: 1, sampleRate: 0 });
+
+    // Passing 0 to detectPitch would make every lag NaN and silently score
+    // nothing at all.
+    expect(frames[0].sampleRate).toBe(16000);
+  });
+});
+
+describe('stopNativeMic', () => {
+  it('is safe when nothing is running', async () => {
+    await expect(stopNativeMic()).resolves.toBeUndefined();
+  });
+
+  it('survives a plugin that throws on stop', async () => {
+    await startNativeMic(() => {});
+    fakePlugin.stop.mockRejectedValue(new Error('already stopped'));
+    await expect(stopNativeMic()).resolves.toBeUndefined();
+  });
+});
+
+// ─── Frame window ─────────────────────────────────────────────────────────────
+
+describe('FrameWindow', () => {
+  it('withholds the window until it is full', async () => {
+    // A half-filled buffer is half audio and half zeros, which reads as a
+    // signal that cuts to silence mid-frame: aperiodic, so it fails the
+    // clarity gate and scores nothing while looking like a working mic.
+    const { FrameWindow } = await import('./nativeMic');
+    const w = new FrameWindow(4);
+
+    expect(w.latest()).toBeNull();
+    w.push(new Float32Array([1, 2]));
+    expect(w.latest()).toBeNull();
+    w.push(new Float32Array([3, 4]));
+    expect(w.latest()).not.toBeNull();
+  });
+
+  it('keeps samples in order, oldest first', async () => {
+    const { FrameWindow } = await import('./nativeMic');
+    const w = new FrameWindow(4);
+    w.push(new Float32Array([1, 2]));
+    w.push(new Float32Array([3, 4]));
+
+    expect(Array.from(w.latest()!)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('slides, discarding the oldest samples', async () => {
+    const { FrameWindow } = await import('./nativeMic');
+    const w = new FrameWindow(4);
+    w.push(new Float32Array([1, 2]));
+    w.push(new Float32Array([3, 4]));
+    w.push(new Float32Array([5, 6]));
+
+    expect(Array.from(w.latest()!)).toEqual([3, 4, 5, 6]);
+  });
+
+  it('keeps only the newest samples of an oversized frame', async () => {
+    const { FrameWindow } = await import('./nativeMic');
+    const w = new FrameWindow(3);
+    w.push(new Float32Array([1, 2, 3, 4, 5]));
+
+    expect(Array.from(w.latest()!)).toEqual([3, 4, 5]);
+  });
+
+  it('holds exactly 1024 samples by default, enough for the lowest lag', async () => {
+    // detectPitch searches up to sampleRate/60 — 266 lags at 16 kHz — and
+    // needs well over that many samples for its CMNDF to be meaningful.
+    const { FrameWindow } = await import('./nativeMic');
+    expect(new FrameWindow().size).toBe(1024);
+  });
+
+  it('empties on reset, so a new song does not start with the last one', async () => {
+    const { FrameWindow } = await import('./nativeMic');
+    const w = new FrameWindow(2);
+    w.push(new Float32Array([1, 2]));
+    expect(w.latest()).not.toBeNull();
+
+    w.reset();
+    expect(w.latest()).toBeNull();
+  });
+
+  it('rejects a non-positive size instead of never producing a window', async () => {
+    const { FrameWindow } = await import('./nativeMic');
+    expect(() => new FrameWindow(0)).toThrow();
+  });
+});
