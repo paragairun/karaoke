@@ -37,16 +37,6 @@ import { ThemeProvider } from "@/hooks/useTheme";
 import { AuthCallbackGate } from "@/components/AuthCallbackGate";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { useExitGuard } from "@/hooks/useExitGuard";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 
 // Legacy #/ links -> clean paths, before the router reads the URL.
 // "/#/party/AB12/queue" becomes "/party/AB12/queue". OAuth returns
@@ -138,41 +128,14 @@ function AutoRefresh() {
 }
 
 // =============================================================================
-// ExitGuard — ask before leaving the Android app.
+// ExitGuard — YouTube-style double-back-to-exit behavior on Android.
 // =============================================================================
-// Capacitor's native backButton event opens a Stay / Exit confirmation on
-// the home screen. Inner screens retain ordinary back navigation. The guard
-// is inactive on the website, where back belongs to the browser.
-//
-// Lives inside BrowserRouter because it reads the current route; AutoRefresh
-// above does not, which is why that one sits outside.
+// The native back-button behavior is managed by useExitGuard. On the home
+// screen, the first press shows a short toast; a second press within the
+// timeout exits. Inner screens retain ordinary back navigation.
 function ExitGuard() {
-  const { open, setOpen, exit } = useExitGuard();
-
-  return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogContent className="max-w-sm rounded-2xl">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Exit KaraokeParty?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Are you sure you want to leave? Your current session may be interrupted.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Stay</AlertDialogCancel>
-          <AlertDialogAction
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            onClick={(event) => {
-              event.preventDefault();
-              void exit();
-            }}
-          >
-            Exit
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
+  useExitGuard();
+  return null;
 }
 
 // Minimal loading fallback — shown while a lazy chunk downloads.
