@@ -652,6 +652,26 @@ serve(async (req) => {
     const body = await req.json();
     const { action } = body;
 
+    // ── Read-only cache status for the Most Played home feed ───────────────
+    // This must never start a separation job: only report songs whose two
+    // stems are already present in the shared cache.
+    if (action === "check-ready-batch") {
+      const trackIds = Array.isArray(body.trackIds)
+        ? [...new Set(body.trackIds.filter((id: unknown): id is string =>
+            typeof id === "string" && isValidTrackId(id)))].slice(0, 30)
+        : [];
+      if (trackIds.length === 0) return json({ readyTrackIds: [] });
+      const admin = createClient(
+        Deno.env.get("SUPABASE_URL")!,
+        Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      );
+      const checks = await Promise.all(trackIds.map(async (id) => ({
+        id,
+        ready: !!(await checkStorageCache(admin, id)),
+      })));
+      return json({ readyTrackIds: checks.filter(x => x.ready).map(x => x.id) });
+    }
+
     // ── Warmup (unchanged from v1) ──────────────────────────────────────────
     if (action === "warmup") {
       console.log("[separate-vocals] Warmup ping");
