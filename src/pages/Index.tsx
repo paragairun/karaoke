@@ -27,9 +27,9 @@
 //     min-h-[100dvh]; inner sections control their own overflow.
 // =============================================================================
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Music, Loader2, Search, LogOut, User, Sun, Moon, Trophy, Zap, Clock, ChevronDown } from "lucide-react";
+import { Music, Loader2, Search, LogOut, User, Sun, Moon, Trophy, Zap, Clock, ChevronDown, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -49,6 +49,7 @@ import { startSongAttempt } from "@/lib/songAttempts";
 import { useVocalSeparation, warmUpModal } from "@/hooks/useVocalSeparation";
 import { fetchLyricsCached, parseDurationToSeconds } from "@/lib/lyricsClient";
 import { mergeResultRows } from "@/lib/searchResults";
+import { isVoiceSearchSupported, startVoiceSearch } from "@/lib/voiceSearch";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -322,6 +323,51 @@ const Index = () => {
     searchWithQuery(query);
   }, [query, searchWithQuery]);
 
+  // ── Voice search ────────────────────────────────────────────────────────────
+  // Capability-gated: the button only exists where the browser can actually
+  // listen. Chrome, Edge and Safari 14.1+ can; Firefox cannot, and an Android
+  // WebView may or may not depending on its build, because recognition is a
+  // Chrome service rather than part of the WebView. A button that does nothing
+  // on tap is worse than no button.
+  const voiceSupported = useMemo(() => isVoiceSearchSupported(), []);
+  const [listening, setListening] = useState(false);
+  const stopListeningRef = useRef<(() => void) | null>(null);
+
+  const stopListening = useCallback(() => {
+    stopListeningRef.current?.();
+    stopListeningRef.current = null;
+    setListening(false);
+  }, []);
+
+  const handleVoiceSearch = useCallback(() => {
+    if (listening) { stopListening(); return; }
+
+    const stop = startVoiceSearch({
+      onTranscript: (text, isFinal) => {
+        // The box fills in while they speak, then searches once the engine
+        // commits — no second tap to confirm what it already heard.
+        setQuery(text);
+        if (isFinal) {
+          stopListening();
+          searchWithQuery(text);
+        }
+      },
+      onError: reason => {
+        stopListening();
+        toast({ title: 'Voice search', description: reason, variant: 'destructive' });
+      },
+      onEnd: () => setListening(false),
+    });
+
+    if (!stop) return;
+    stopListeningRef.current = stop;
+    setListening(true);
+  }, [listening, stopListening, searchWithQuery, toast]);
+
+  // Recognition holds the microphone, and the scoring mic must be the only
+  // thing holding it when a song starts.
+  useEffect(() => stopListening, [stopListening]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') handleSearch();
   };
@@ -497,8 +543,22 @@ const Index = () => {
               value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              className="pl-9 h-11 rounded-full bg-muted border-border text-sm"
+              className={`pl-9 h-11 rounded-full bg-muted border-border text-sm ${voiceSupported ? 'pr-11' : ''}`}
             />
+            {voiceSupported && (
+              <button
+                type="button"
+                onClick={handleVoiceSearch}
+                aria-label={listening ? 'Stop listening' : 'Search by voice'}
+                aria-pressed={listening}
+                title={listening ? 'Listening — tap to stop' : 'Search by voice'}
+                className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  listening ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Mic className={`w-4 h-4 ${listening ? 'animate-pulse' : ''}`} />
+              </button>
+            )}
           </div>
           <Button
             onClick={handleSearch}
