@@ -238,6 +238,7 @@ const Index = () => {
   const [hasSearched, setHasSearched] = useState(false);
   const [feed, setFeed] = useState<MostPlayedTrack[]>([]);
   const [isLoadingFeed, setIsLoadingFeed] = useState(true);
+  const [resolvingFeedId, setResolvingFeedId] = useState<string | null>(null);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -360,20 +361,6 @@ const Index = () => {
     searchWithQuery(query);
   }, [query, searchWithQuery]);
 
-  // A feed card searches for its song rather than opening it directly.
-  //
-  // It cannot open it directly: a score row records what was sung — title,
-  // artist, artwork, track id — but nothing stores the catalogue's audio URL
-  // against a track id, and separation needs that URL. Guessing a match and
-  // going straight to Sing would sometimes open a twelve-minute remix of the
-  // right song, which is worse than one extra tap.
-  //
-  // So the query is filled in and run, and the cards show what it found.
-  const handleFeedSelect = useCallback((item: MostPlayedTrack) => {
-    const q = [item.title, item.artist].filter(Boolean).join(' ');
-    setQuery(q);
-    searchWithQuery(q);
-  }, [searchWithQuery]);
 
   // ── Voice search ────────────────────────────────────────────────────────────
   // Capability-gated: the button only exists where the browser can actually
@@ -481,6 +468,76 @@ const Index = () => {
 
     navigate(`/sing/${track.id}`);
   }, [navigate, separateVocals, tracks, session?.access_token]);
+
+  // A Most Played card is a one-tap action. Its score row has the song's
+  // identity, but not the catalogue audio URL, so resolve the recording in the
+  // background, compare both catalogues, and open the strongest-played match
+  // directly instead of sending the user to an intermediate search-results page.
+  const handleFeedSelect = useCallback(async (item: MostPlayedTrack) => {
+    if (resolvingFeedId) return;
+    const q = [item.title, item.artist].filter(Boolean).join(' ');
+    setQuery(q);
+    lastSearchRef.current = q;
+    setResolvingFeedId(item.trackId);
+
+    try {
+      const responses = await Promise.all([
+        supabase.functions.invoke('search-music', { body: { query: q, tier: 'jiosaavn' } }),
+        supabase.functions.invoke('search-music', { body: { query: q, tier: 'gaana' } }),
+      ]);
+      const candidates: Track[] = [];
+      const seen = new Set<string>();
+      for (const { data, error } of responses) {
+        if (error) {
+          console.warn('[Index] Most Played catalogue lookup failed:', error);
+          continue;
+        }
+        for (const result of (data?.tracks ?? []) as Track[]) {
+          for (const version of [result, ...(result.altVersions ?? [])]) {
+            if (!version?.id || seen.has(version.id)) continue;
+            seen.add(version.id);
+            candidates.push(version);
+          }
+        }
+      }
+
+      // Match the song title first so a similarly named track by another
+      // artist cannot win just because its catalogue play count is higher.
+      const normalize = (value: string) => cleanTitle(value)
+        .toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+      const wantedTitle = normalize(item.title);
+      const wantedArtist = normalize(item.artist);
+      const exactTitleMatches = candidates.filter(t => normalize(t.title) === wantedTitle);
+      const exactArtistMatches = exactTitleMatches.filter(t => normalize(t.artist) === wantedArtist);
+      // Only compare play counts between versions of the same song. If the
+      // catalogue cannot produce an exact title match, keep its top-ranked
+      // result as a safe fallback rather than letting an unrelated result win.
+      const pool = exactArtistMatches.length
+        ? exactArtistMatches
+        : exactTitleMatches.length
+          ? exactTitleMatches
+          : candidates.slice(0, 1);
+      const chosen = pool.reduce<Track | null>((best, current) => {
+        if (!best) return current;
+        const currentPlays = current.playCount ?? 0;
+        const bestPlays = best.playCount ?? 0;
+        if (currentPlays !== bestPlays) return currentPlays > bestPlays ? current : best;
+        if (!!current.ready !== !!best.ready) return current.ready ? current : best;
+        return best;
+      }, null);
+
+      if (!chosen) {
+        toast({ title: 'Song not found', description: 'Try searching for this song instead.', variant: 'destructive' });
+        return;
+      }
+      handleSelectTrack(chosen);
+    } catch (error) {
+      console.error('[Index] Could not resolve Most Played song:', error);
+      toast({ title: 'Could not load song', description: 'Please try again.', variant: 'destructive' });
+    } finally {
+      setResolvingFeedId(null);
+    }
+  }, [handleSelectTrack, resolvingFeedId, toast]);
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
@@ -678,7 +735,8 @@ const Index = () => {
                   data-feed-card
                   title={`${item.title} — ${item.artist}`}
                   onClick={() => handleFeedSelect(item)}
-                  className="group w-full min-w-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  disabled={resolvingFeedId !== null}
+                  className="group w-full min-w-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-70"
                 >
                   <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-muted">
                     {item.thumbnail
@@ -690,6 +748,11 @@ const Index = () => {
                     <span className="absolute bottom-1.5 right-1.5 px-1.5 py-px rounded bg-black/75 text-white text-[0.625rem] font-medium tabular-nums">
                       {item.plays} {item.plays === 1 ? 'sing' : 'sings'}
                     </span>
+                    {resolvingFeedId === item.trackId && (
+                      <span className="absolute inset-0 flex items-center justify-center bg-background/70 backdrop-blur-[2px]">
+                        <Loader2 className="w-7 h-7 animate-spin text-primary" />
+                      </span>
+                    )}
                   </div>
                   <p className="mt-2 text-sm font-medium leading-snug line-clamp-2">{item.title}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground truncate">{item.artist}</p>
