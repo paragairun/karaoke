@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
-import { SeparationWaitScreen } from '@/components/SeparationWaitScreen';
+import { SeparationWaitScreen, FEEDBACK_DELAY_MS } from '@/components/SeparationWaitScreen';
 
 const track = { title: 'Kesariya', artist: 'Arijit Singh' };
 let host: HTMLDivElement, root: Root;
@@ -20,10 +20,14 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
 
 describe('SeparationWaitScreen feedback prompt', () => {
-  it('asks "Is the song loading OK?" after 30 s, once, and records the answer', async () => {
+  it('asks "Is the song loading OK?" after the delay, once, and records the answer', async () => {
     const onFeedback = vi.fn(), onPromptShown = vi.fn();
     await render(<SeparationWaitScreen track={track} isVisible startedAt={Date.now()} onFeedback={onFeedback} onPromptShown={onPromptShown} />);
-    await advance(29_900);
+    // Driven by the exported constant rather than a literal, so changing how
+    // long people wait before being asked does not break this test — what it
+    // checks is that nothing appears before the delay and the prompt appears
+    // after it, which is true at any value.
+    await advance(FEEDBACK_DELAY_MS - 100);
     expect(q('[data-testid="loading-feedback"]')).toBeNull();
     await advance(200);
     expect(q('[data-testid="loading-feedback"]')?.textContent).toContain('Is the song loading OK?');
@@ -42,10 +46,10 @@ describe('SeparationWaitScreen feedback prompt', () => {
     expect(q('[data-testid="loading-feedback"]')).toBeNull();
   });
 
-  it('does not ask if the screen closes before 30 s', async () => {
+  it('does not ask if the screen closes before the delay', async () => {
     const onPromptShown = vi.fn();
     await render(<SeparationWaitScreen track={track} isVisible startedAt={Date.now()} onFeedback={vi.fn()} onPromptShown={onPromptShown} />);
-    await advance(10_000);
+    await advance(FEEDBACK_DELAY_MS / 2);
     await render(<SeparationWaitScreen track={track} isVisible={false} startedAt={Date.now()} onFeedback={vi.fn()} onPromptShown={onPromptShown} />);
     await advance(60_000);
     expect(onPromptShown).not.toHaveBeenCalled();

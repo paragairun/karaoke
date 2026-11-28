@@ -63,7 +63,9 @@ interface Card {
 const LS_KEY = "kp_play_count";
 const TIPS_THRESHOLD = 3;
 const TICK_MS = 7000;
-const FEEDBACK_DELAY_MS = 30_000;
+// Separation routinely takes longer than 30s, so asking at 30 caught people
+// mid-wait and invited a "no" about a song that was loading perfectly well.
+export const FEEDBACK_DELAY_MS = 45_000;
 
 const TIPS: Card[] = [
   {
