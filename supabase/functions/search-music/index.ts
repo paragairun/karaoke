@@ -451,48 +451,63 @@ async function searchGaana(query: string): Promise<Track[]> {
     }
 
     const data = await response.json();
-    const rawList: any[] = Array.isArray(data) ? data : [];
+    // GaanaPy currently returns an array. Accept common wrapper shapes too,
+    // so a harmless API response-envelope change does not blank the source.
+    const rawList: any[] = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.results) ? data.results
+      : Array.isArray(data?.data) ? data.data
+      : Array.isArray(data?.songs) ? data.songs
+      : [];
 
     if (rawList.length === 0) {
-      console.log('[Gaana] Gaana returned empty — contributing 0 results to merged pool');
+      console.log('[Gaana] Gaana returned no usable result array; response keys:', Object.keys(data ?? {}));
       return [];
     }
 
-    console.log(`[Gaana] Gaana returned ${rawList.length} results`);
-    return rawList
-      .filter((s: any) => s?.stream_urls?.urls?.very_high_quality || s?.stream_urls?.urls?.high_quality)
-      .map((s: any): Track => {
-        const durationSecs = parseInt(s.duration, 10) || 0;
-        // popularity is "180431071~180431071" — parse first number
-        const popularityRaw = typeof s.popularity === 'string' ? s.popularity.split('~')[0] : '0';
-        const playCount = parseInt(popularityRaw, 10) || 0;
-        // prefer highest quality HLS stream
-        const audioUrl =
-          s.stream_urls?.urls?.very_high_quality ||
-          s.stream_urls?.urls?.high_quality ||
-          s.stream_urls?.urls?.medium_quality || '';
-        const thumbnail =
-          s.images?.urls?.large_artwork ||
-          s.images?.urls?.medium_artwork ||
-          s.images?.urls?.small_artwork || '';
-        const releaseDate = typeof s.release_date === 'string' ? s.release_date : undefined;
-        const year = releaseDate ? parseInt(releaseDate.slice(0, 4), 10) : undefined;
+    console.log(`[Gaana] Gaana returned ${rawList.length} raw results`);
+    const mapped = rawList.map((s: any): Track | null => {
+      const urls = s?.stream_urls?.urls ?? s?.stream_urls ?? s?.urls ?? {};
+      // Keep medium quality as a valid fallback; previously the filter below
+      // accidentally discarded these before this fallback could be selected.
+      const audioUrl =
+        urls.very_high_quality || urls.high_quality || urls.medium_quality ||
+        s.audio_url || s.audioUrl || s.stream_url || '';
+      const id = s.track_id || s.id || s.seokey;
+      const title = s.title || s.name;
+      if (!id || !title || !audioUrl) return null;
 
-        return {
-          id: s.track_id || s.seokey,
-          title: decodeHtmlEntities(s.title || 'Unknown'),
-          artist: decodeHtmlEntities(s.artists || 'Unknown Artist'),
-          thumbnail,
-          duration: formatDuration(durationSecs),
-          source: 'gaana',
-          audioUrl,
-          album: decodeHtmlEntities(s.album || ''),
-          playCount,
-          language: typeof s.language === 'string' ? s.language.toLowerCase() : undefined,
-          releaseDate,
-          year,
-        };
-      });
+      const durationSecs = parseInt(String(s.duration ?? 0), 10) || 0;
+      // popularity is often "180431071~180431071" — parse its first value.
+      const popularityRaw = typeof s.popularity === 'string' ? s.popularity.split('~')[0] : s.popularity;
+      const playCount = Number.parseInt(String(popularityRaw ?? s.play_count ?? 0).replace(/[^0-9]/g, ''), 10) || 0;
+      const thumbnail =
+        s.images?.urls?.large_artwork ||
+        s.images?.urls?.medium_artwork ||
+        s.images?.urls?.small_artwork ||
+        s.thumbnail || s.image || '';
+      const releaseDate = typeof s.release_date === 'string' ? s.release_date : undefined;
+      const year = releaseDate ? parseInt(releaseDate.slice(0, 4), 10) : undefined;
+
+      return {
+        id: String(id),
+        title: decodeHtmlEntities(String(title || 'Unknown')),
+        artist: decodeHtmlEntities(String(s.artists || s.artist || 'Unknown Artist')),
+        thumbnail,
+        duration: formatDuration(durationSecs),
+        source: 'gaana',
+        audioUrl: String(audioUrl),
+        album: decodeHtmlEntities(String(s.album || '')),
+        playCount,
+        language: typeof s.language === 'string' ? s.language.toLowerCase() : undefined,
+        releaseDate,
+        year,
+      };
+    });
+
+    const tracks = mapped.filter((track): track is Track => track !== null);
+    console.log(`[Gaana] Parsed ${tracks.length}/${rawList.length} playable results`);
+    return tracks;
   } catch (err) {
     console.error('[Gaana] Gaana fetch error:', err);
     return [];
