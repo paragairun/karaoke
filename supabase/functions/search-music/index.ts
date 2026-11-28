@@ -851,7 +851,26 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
-    const { query, tier } = await req.json();
+    const { query, tier, trackIds } = await req.json();
+
+    // Batch readiness lookup for the Most Played home-feed cards. A song is
+    // Ready only when both instrumental and vocal stems already exist.
+    if (tier === 'ready-check') {
+      if (!Array.isArray(trackIds) || trackIds.length > READY_CHECK_LIMIT) {
+        return new Response(
+          JSON.stringify({ error: `trackIds must be an array of at most ${READY_CHECK_LIMIT} IDs` }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+      const ids = [...new Set(trackIds.filter((id): id is string =>
+        typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id)
+      ))];
+      const ready = await readyIds(ids);
+      return new Response(
+        JSON.stringify({ readyIds: [...ready] }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     if (!query || typeof query !== 'string' || !query.trim()) {
       return new Response(
