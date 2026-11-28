@@ -138,16 +138,11 @@ function AutoRefresh() {
 }
 
 // =============================================================================
-// ExitGuard — the hardware back button must not end the session.
+// ExitGuard — ask before leaving the Android app.
 // =============================================================================
-// In the Android app, back is the WebView's history back. On an inner screen
-// that is right. On the home screen there is nothing behind it, so Android
-// finishes the activity and the app vanishes mid-party.
-//
-// This keeps a spare history entry under the home screen so back always has
-// somewhere to go, and arms a "press again to exit" window rather than
-// blocking the button forever. Invisible on every other route, and on the
-// web, where back belongs to the browser.
+// Capacitor's native backButton event opens a Stay / Exit confirmation on
+// the home screen. Inner screens retain ordinary back navigation. The guard
+// is inactive on the website, where back belongs to the browser.
 //
 // Lives inside BrowserRouter because it reads the current route; AutoRefresh
 // above does not, which is why that one sits outside.
