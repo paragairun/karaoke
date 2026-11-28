@@ -237,6 +237,7 @@ const Index = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [feed, setFeed] = useState<MostPlayedTrack[]>([]);
+  const [readyTrackIds, setReadyTrackIds] = useState<Set<string>>(new Set());
   const [isLoadingFeed, setIsLoadingFeed] = useState(true);
   const [resolvingFeedId, setResolvingFeedId] = useState<string | null>(null);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
@@ -286,6 +287,18 @@ const Index = () => {
       .then(({ tracks, via }) => {
         if (!alive) return;
         setFeed(tracks);
+        // Check the shared separation cache without starting any processing.
+        if (tracks.length > 0) {
+          supabase.functions.invoke('separate-vocals', {
+            body: { action: 'check-ready-batch', trackIds: tracks.map(t => t.trackId) },
+          }).then(({ data, error }) => {
+            if (error) {
+              console.warn('[Index] Could not check Most Played cache status:', error);
+              return;
+            }
+            if (alive) setReadyTrackIds(new Set((data?.readyTrackIds ?? []) as string[]));
+          }).catch(err => console.warn('[Index] Most Played cache check failed:', err));
+        }
         console.log(`[Index] Feed: ${tracks.length} tracks via ${via}`);
       })
       .finally(() => { if (alive) setIsLoadingFeed(false); });
@@ -745,9 +758,11 @@ const Index = () => {
                       : <div className="w-full h-full flex items-center justify-center">
                           <Music className="w-8 h-8 text-muted-foreground" />
                         </div>}
-                    <span className="absolute bottom-1.5 right-1.5 px-1.5 py-px rounded bg-black/75 text-white text-[0.625rem] font-medium tabular-nums">
-                      {item.plays} {item.plays === 1 ? 'sing' : 'sings'}
-                    </span>
+                    {readyTrackIds.has(item.trackId) && (
+                      <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-px rounded bg-background/90 backdrop-blur-sm text-emerald-600 dark:text-emerald-400 text-[0.625rem] font-medium">
+                        <Zap className="w-2.5 h-2.5" /> Ready
+                      </span>
+                    )}
                     {resolvingFeedId === item.trackId && (
                       <span className="absolute inset-0 flex items-center justify-center bg-background/70 backdrop-blur-[2px]">
                         <Loader2 className="w-7 h-7 animate-spin text-primary" />
