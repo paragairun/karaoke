@@ -1,19 +1,21 @@
 // =============================================================================
-// useExitGuard.ts — native Android back-button confirmation
+// useExitGuard.ts — YouTube-style native Android back-button behavior
 // =============================================================================
-// The Android hardware back button is handled by Capacitor's App plugin,
-// rather than by manipulating WebView history. At the home screen it opens a
-// real Stay / Exit dialog. On every other route it preserves normal back
-// navigation.
+// At the home screen, the first back press shows a brief toast. Pressing back
+// again within the two-second window exits the app. On inner screens, normal
+// back navigation is preserved.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { isNativeApp } from '@/lib/native';
+import { toast } from '@/hooks/use-toast';
 
-export function useExitGuard(): { open: boolean; setOpen: (open: boolean) => void; exit: () => Promise<void> } {
+const EXIT_CONFIRM_WINDOW_MS = 2000;
+
+export function useExitGuard(): void {
   const location = useLocation();
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
+  const lastHomeBackPressAt = useRef(0);
 
   useEffect(() => {
     if (!isNativeApp()) return;
@@ -25,16 +27,23 @@ export function useExitGuard(): { open: boolean; setOpen: (open: boolean) => voi
       try {
         const { App } = await import('@capacitor/app');
         const listener = await App.addListener('backButton', ({ canGoBack }) => {
-          if (open) {
-            setOpen(false);
-            return;
-          }
-
           if (location.pathname === '/' || location.pathname === '') {
-            setOpen(true);
+            const now = Date.now();
+            if (now - lastHomeBackPressAt.current <= EXIT_CONFIRM_WINDOW_MS) {
+              lastHomeBackPressAt.current = 0;
+              void App.exitApp();
+              return;
+            }
+
+            lastHomeBackPressAt.current = now;
+            toast({
+              description: 'Press back again to exit',
+              duration: EXIT_CONFIRM_WINDOW_MS,
+            });
             return;
           }
 
+          lastHomeBackPressAt.current = 0;
           if (canGoBack) {
             window.history.back();
           } else {
@@ -60,17 +69,5 @@ export function useExitGuard(): { open: boolean; setOpen: (open: boolean) => voi
       disposed = true;
       if (removeListener) void removeListener();
     };
-  }, [location.pathname, navigate, open]);
-
-  const exit = useCallback(async () => {
-    if (!isNativeApp()) return;
-    try {
-      const { App } = await import('@capacitor/app');
-      await App.exitApp();
-    } catch (error) {
-      console.error('[native] Could not close the app:', error);
-    }
-  }, []);
-
-  return { open, setOpen, exit };
+  }, [location.pathname, navigate]);
 }
