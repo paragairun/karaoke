@@ -44,6 +44,7 @@ public class KaraokeCastPlugin extends Plugin {
                 @Override public void onSessionEnding(CastSession session) {}
                 @Override public void onSessionEnded(CastSession session, int error) {}
                 @Override public void onSessionResuming(CastSession session, String sessionId) {}
+                @Override public void onSessionResumeFailed(CastSession session, int error) { notifyCastError("Could not resume the Cast session."); }
                 @Override public void onSessionSuspended(CastSession session, int reason) {}
             };
             castContext.getSessionManager().addSessionManagerListener(sessionListener, CastSession.class);
