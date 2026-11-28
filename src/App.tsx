@@ -36,6 +36,7 @@ import { AuthProvider } from "@/hooks/useAuth";
 import { ThemeProvider } from "@/hooks/useTheme";
 import { AuthCallbackGate } from "@/components/AuthCallbackGate";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
+import { useExitGuard } from "@/hooks/useExitGuard";
 
 // Legacy #/ links -> clean paths, before the router reads the URL.
 // "/#/party/AB12/queue" becomes "/party/AB12/queue". OAuth returns
@@ -126,6 +127,25 @@ function AutoRefresh() {
   return null;
 }
 
+// =============================================================================
+// ExitGuard — the hardware back button must not end the session.
+// =============================================================================
+// In the Android app, back is the WebView's history back. On an inner screen
+// that is right. On the home screen there is nothing behind it, so Android
+// finishes the activity and the app vanishes mid-party.
+//
+// This keeps a spare history entry under the home screen so back always has
+// somewhere to go, and arms a "press again to exit" window rather than
+// blocking the button forever. Invisible on every other route, and on the
+// web, where back belongs to the browser.
+//
+// Lives inside BrowserRouter because it reads the current route; AutoRefresh
+// above does not, which is why that one sits outside.
+function ExitGuard() {
+  useExitGuard();
+  return null;
+}
+
 // Minimal loading fallback — shown while a lazy chunk downloads.
 // Intentionally plain: the page's own UI takes over as soon as it's ready.
 function PageLoader() {
@@ -172,6 +192,7 @@ const App = () => (
         <Toaster />
         <AuthCallbackGate>
           <BrowserRouter>
+            <ExitGuard />
             <Suspense fallback={<PageLoader />}>
               <Routes>
                 <Route path="/"                    element={<Index />} />
