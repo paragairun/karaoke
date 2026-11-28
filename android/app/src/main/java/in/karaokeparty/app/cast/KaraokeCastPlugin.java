@@ -1,95 +1,159 @@
 package in.karaokeparty.app.cast;
 
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
-import android.provider.Settings;
-import android.util.Log;
+import android.app.Activity;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+import androidx.mediarouter.app.MediaRouteButton;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.android.gms.cast.MediaInfo;
+import com.google.android.gms.cast.MediaMetadata;
+import com.google.android.gms.cast.framework.CastButtonFactory;
+import com.google.android.gms.cast.framework.CastContext;
+import com.google.android.gms.cast.framework.CastSession;
+import com.google.android.gms.cast.framework.SessionManager;
+import com.google.android.gms.cast.framework.SessionManagerListener;
+import com.google.android.gms.common.images.WebImage;
 
-// =============================================================================
-// KaraokeCastPlugin.java — opening the system's cast picker
-// =============================================================================
-// WHAT THIS CAN AND CANNOT DO
-// ---------------------------
-// It cannot start screen mirroring. No third-party app can: Android gives no
-// API for one app to begin mirroring the whole screen, and that is a
-// deliberate security boundary rather than an oversight — an app that could
-// silently mirror the display could read every other app on the device.
-//
-// What an app CAN do is take the person to the system's own cast picker, where
-// they choose a TV themselves. That is all this plugin is. The value is purely
-// that the button is where someone is already looking, instead of buried in
-// Quick Settings behind a tile they may not know exists.
-//
-// WHY A SEPARATE PLUGIN
-// ---------------------
-// Nothing here touches audio, and the microphone plugin has one job. Keeping
-// them apart means a cast failure cannot take capture down with it.
-//
-// THE APK IS NOT THE WEB BUNDLE
-// -----------------------------
-// capacitor.config.ts points server.url at the live site, so the JavaScript
-// calling this is usually newer than the native code. The web side treats this
-// plugin as optional and hides the button when it is missing — see
-// src/lib/nativeCast.ts.
-// =============================================================================
+import android.net.Uri;
+import android.util.Log;
 
 @CapacitorPlugin(name = "KaraokeCast")
 public class KaraokeCastPlugin extends Plugin {
-
     private static final String TAG = "KaraokeCast";
 
-    /**
-     * Opens the system cast picker.
-     *
-     * Falls back through progressively broader settings screens, because the
-     * cast screen is not present on every build — Android TV boxes, some
-     * manufacturer skins, and devices with casting disabled by policy all lack
-     * it. Landing on Display settings is worse than landing on the cast
-     * picker, and far better than a button that silently does nothing.
-     */
-    @PluginMethod
-    public void openCastPicker(PluginCall call) {
-        final String[] candidates = {
-            // The cast picker proper. Not a constant in the SDK; the string is
-            // the documented action name.
-            "android.settings.CAST_SETTINGS",
-            Settings.ACTION_WIRELESS_SETTINGS,
-            Settings.ACTION_DISPLAY_SETTINGS,
-        };
+    private CastContext castContext;
+    private SessionManagerListener<CastSession> sessionListener;
+    private MediaRouteButton routeButton;
+    private String pendingMediaUrl;
+    private String pendingTitle;
+    private String pendingArtist;
 
-        for (String action : candidates) {
-            try {
-                final Intent intent = new Intent(action);
-                // Launched from a plugin rather than an Activity context, so
-                // it needs its own task.
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(intent);
-
-                final JSObject result = new JSObject();
-                result.put("opened", action);
-                call.resolve(result);
-                return;
-            } catch (ActivityNotFoundException e) {
-                Log.i(TAG, "No activity for " + action + "; trying the next one");
-            } catch (Exception e) {
-                Log.w(TAG, "Could not open " + action, e);
-            }
+    @Override
+    public void load() {
+        super.load();
+        try {
+            castContext = CastContext.getSharedInstance(getContext());
+            sessionListener = new SessionManagerListener<CastSession>() {
+                @Override public void onSessionStarted(CastSession session, String sessionId) { loadPendingMedia(session); }
+                @Override public void onSessionResumed(CastSession session, boolean wasSuspended) { loadPendingMedia(session); }
+                @Override public void onSessionStarting(CastSession session) {}
+                @Override public void onSessionStartFailed(CastSession session, int error) { notifyCastError("Could not connect to the selected Cast device."); }
+                @Override public void onSessionEnding(CastSession session) {}
+                @Override public void onSessionEnded(CastSession session, int error) {}
+                @Override public void onSessionResuming(CastSession session, String sessionId) {}
+                @Override public void onSessionSuspended(CastSession session, int reason) {}
+            };
+            castContext.getSessionManager().addSessionManagerListener(sessionListener, CastSession.class);
+        } catch (Exception e) {
+            Log.e(TAG, "Google Cast initialization failed", e);
         }
-
-        call.reject("This device has no screen casting settings");
     }
 
-    /** Whether this build has the plugin at all. */
     @PluginMethod
-    public void isAvailable(PluginCall call) {
-        final JSObject result = new JSObject();
-        result.put("available", true);
-        call.resolve(result);
+    public void openCastPicker(PluginCall call) {
+        String mediaUrl = call.getString("mediaUrl");
+        if (mediaUrl == null || !(mediaUrl.startsWith("https://"))) {
+            call.reject("The backing track is not ready to cast.");
+            return;
+        }
+
+        pendingMediaUrl = mediaUrl;
+        pendingTitle = call.getString("title", "KaraokeParty");
+        pendingArtist = call.getString("artist", "");
+
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("The app is not in the foreground.");
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+            try {
+                if (castContext == null) castContext = CastContext.getSharedInstance(getContext());
+
+                CastSession current = castContext.getSessionManager().getCurrentCastSession();
+                if (current != null && current.isConnected()) {
+                    loadPendingMedia(current);
+                    JSObject result = new JSObject();
+                    result.put("opened", "connected-session");
+                    call.resolve(result);
+                    return;
+                }
+
+                // MediaRouteButton must be attached to an Activity window before
+                // showDialog() can display Google's standard device chooser.
+                if (routeButton != null && routeButton.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) routeButton.getParent()).removeView(routeButton);
+                }
+                routeButton = new MediaRouteButton(activity);
+                CastButtonFactory.setUpMediaRouteButton(activity, routeButton);
+                FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START);
+                routeButton.setAlpha(0.01f);
+                ((ViewGroup) activity.getWindow().getDecorView()).addView(routeButton, params);
+                routeButton.post(() -> {
+                    boolean shown = routeButton != null && routeButton.showDialog();
+                    if (!shown) Log.w(TAG, "Google Cast device chooser could not be shown");
+                    JSObject result = new JSObject();
+                    result.put("opened", shown ? "google-cast-picker" : "unavailable");
+                    if (shown) call.resolve(result);
+                    else call.reject("Google Cast device picker is unavailable on this device.");
+                });
+            } catch (Exception e) {
+                Log.e(TAG, "Unable to show Google Cast picker", e);
+                call.reject("Unable to open Google Cast device picker.", e);
+            }
+        });
+    }
+
+    private void loadPendingMedia(CastSession session) {
+        if (pendingMediaUrl == null || session == null || session.getRemoteMediaClient() == null) return;
+        try {
+            MediaMetadata metadata = new MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK);
+            metadata.putString(MediaMetadata.KEY_TITLE, pendingTitle == null ? "KaraokeParty" : pendingTitle);
+            if (pendingArtist != null && !pendingArtist.isEmpty()) {
+                metadata.putString(MediaMetadata.KEY_ARTIST, pendingArtist);
+            }
+            MediaInfo mediaInfo = new MediaInfo.Builder(pendingMediaUrl)
+                    .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+                    .setContentType("audio/mpeg")
+                    .setMetadata(metadata)
+                    .build();
+            session.getRemoteMediaClient().load(mediaInfo, true);
+            pendingMediaUrl = null;
+            JSObject event = new JSObject();
+            event.put("connected", true);
+            notifyListeners("castSessionStarted", event);
+        } catch (Exception e) {
+            Log.e(TAG, "Unable to load backing track on Cast device", e);
+            notifyCastError("The TV connected, but the backing track could not be played.");
+        }
+    }
+
+    private void notifyCastError(String message) {
+        JSObject event = new JSObject();
+        event.put("message", message);
+        notifyListeners("castError", event);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        try {
+            if (castContext != null && sessionListener != null) {
+                castContext.getSessionManager().removeSessionManagerListener(sessionListener, CastSession.class);
+            }
+            if (routeButton != null && routeButton.getParent() instanceof ViewGroup) {
+                ((ViewGroup) routeButton.getParent()).removeView(routeButton);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Cast cleanup failed", e);
+        }
+        super.handleOnDestroy();
     }
 }
