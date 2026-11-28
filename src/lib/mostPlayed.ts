@@ -45,6 +45,8 @@ export interface MostPlayedTrack {
   language?: string;
   /** How many times it has been sung here. */
   plays: number;
+  /** Both separated stems are already available, so playback starts immediately. */
+  ready?: boolean;
 }
 
 /** How many cards the home feed wants. */

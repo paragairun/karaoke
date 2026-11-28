@@ -287,6 +287,26 @@ const Index = () => {
         if (!alive) return;
         setFeed(tracks);
         console.log(`[Index] Feed: ${tracks.length} tracks via ${via}`);
+
+        // Check all Most Played IDs in one batch so cards can show the same
+        // Ready badge as search results when both separated stems already exist.
+        if (tracks.length > 0) {
+          supabase.functions.invoke('search-music', {
+            body: { tier: 'ready-check', trackIds: tracks.map(track => track.trackId) },
+          }).then(({ data, error }) => {
+            if (!alive) return;
+            if (error) {
+              console.warn('[Index] Most Played readiness check failed:', error);
+              return;
+            }
+            const readyIds = new Set<string>(
+              Array.isArray(data?.readyIds) ? data.readyIds : [],
+            );
+            setFeed(tracks.map(track => ({ ...track, ready: readyIds.has(track.trackId) })));
+          }).catch(error => {
+            console.warn('[Index] Most Played readiness check failed:', error);
+          });
+        }
       })
       .finally(() => { if (alive) setIsLoadingFeed(false); });
     return () => { alive = false; };
@@ -745,9 +765,11 @@ const Index = () => {
                       : <div className="w-full h-full flex items-center justify-center">
                           <Music className="w-8 h-8 text-muted-foreground" />
                         </div>}
-                    <span className="absolute bottom-1.5 right-1.5 px-1.5 py-px rounded bg-black/75 text-white text-[0.625rem] font-medium tabular-nums">
-                      {item.plays} {item.plays === 1 ? 'sing' : 'sings'}
-                    </span>
+                    {item.ready && (
+                      <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-px rounded bg-background/85 backdrop-blur-sm text-emerald-600 dark:text-emerald-400 text-[0.625rem] font-medium">
+                        <Zap className="w-2.5 h-2.5" /> Ready
+                      </span>
+                    )}
                     {resolvingFeedId === item.trackId && (
                       <span className="absolute inset-0 flex items-center justify-center bg-background/70 backdrop-blur-[2px]">
                         <Loader2 className="w-7 h-7 animate-spin text-primary" />
