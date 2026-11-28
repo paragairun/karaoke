@@ -101,7 +101,8 @@ import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
-import { canOpenCastPicker, openCastPicker } from "@/lib/nativeCast";
+import { openCastPicker } from "@/lib/nativeCast";
+import { Capacitor } from "@capacitor/core";
 import { Link } from "react-router-dom";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -358,9 +359,10 @@ const Sing = () => {
   // no equivalent on the web: a page cannot open the system cast picker.
   const [canCast, setCanCast] = useState(false);
   useEffect(() => {
-    let alive = true;
-    canOpenCastPicker().then(ok => { if (alive) setCanCast(ok); });
-    return () => { alive = false; };
+    // Show the Cast control in the Android app even when the native plugin
+    // cannot be probed. Hiding it on a failed capability check made the
+    // control disappear entirely; the click handler already reports failure.
+    setCanCast(Capacitor.isNativePlatform());
   }, []);
 
   const handleCast = useCallback(async () => {
