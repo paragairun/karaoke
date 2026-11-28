@@ -1832,6 +1832,12 @@ const Sing = () => {
             >
               <VocalsIcon className={`w-4 h-4 ${vocalsEnabled ? 'text-primary' : 'text-muted-foreground'}`} isActive={vocalsEnabled} />
             </button>
+            {/* Named for what it is: the original singer's voice, mixed in as
+                a guide to sing along to. "Vocals" read like a label for the
+                singer's own voice, which is the one thing this does not
+                control. Sits next to the icon it belongs to rather than
+                across the row from it. */}
+            <span className="text-[10px] text-muted-foreground shrink-0">Vocal guide</span>
             <Slider
               value={[vocalsEnabled ? vocalsVolume : 0]}
               onValueChange={v => {
@@ -1845,7 +1851,6 @@ const Sing = () => {
             <span className="text-[10px] text-muted-foreground w-7 text-right shrink-0">
               {vocalsEnabled ? `${vocalsVolume}%` : 'Off'}
             </span>
-            <span className="text-[10px] text-muted-foreground shrink-0">Vocals</span>
           </div>
         )}
       </div>

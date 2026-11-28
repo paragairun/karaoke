@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
+import { searchAllSources } from "@/lib/searchSources";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { getDeviceId } from "@/hooks/usePartyDevice";
@@ -420,17 +421,28 @@ export default function PartyQueue() {
 
   // ── Queue actions ───────────────────────────────────────────────────────────
 
+  // Both sources queried independently, each rendered as it lands. This used
+  // to call search-music with no tier, which takes the legacy combined path
+  // and Promise.alls both sources server-side — so nothing appeared until the
+  // slower one finished. Both run on Render's free tier, which takes 30-50s to
+  // wake from idle, so one cold source froze "add a song" for its whole
+  // timeout even when the other had answered in a second.
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
     setIsSearching(true);
-    try {
-      const { data, error } = await supabase.functions.invoke('search-music', { body: { query: query.trim() } });
-      if (error) throw error;
-      setResults(data?.tracks ?? []);
-    } catch {
+    setResults([]);
+
+    const { total, failed } = await searchAllSources<SearchTrack>({
+      query,
+      invoke: (tier, q) => supabase.functions.invoke('search-music', { body: { query: q, tier } }),
+      onTracks: setResults,
+    });
+
+    setIsSearching(false);
+    // Only a complete failure is worth interrupting someone for: a search that
+    // found songs did its job whether or not both sources answered.
+    if (total === 0 && failed.length > 0) {
       toast({ title: 'Search failed', description: 'Please try again', variant: 'destructive' });
-    } finally {
-      setIsSearching(false);
     }
   }, [query, toast]);
 

@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
+import { searchAllSources } from "@/lib/searchSources";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { useVocalSeparation, warmUpModal } from "@/hooks/useVocalSeparation";
@@ -370,17 +371,24 @@ export default function PartyStage() {
 
   // ── Queue ───────────────────────────────────────────────────────────────────
 
+  // Both sources queried independently, each rendered as it lands — see the
+  // note on the same change in PartyQueue. The combined endpoint this used to
+  // call waits for both server-side, so a cold source froze the host's own
+  // "add a song" for the length of its timeout.
   const handleAddSearch = useCallback(async () => {
     if (!addQuery.trim()) return;
     setIsAddSearching(true);
-    try {
-      const { data, error } = await supabase.functions.invoke('search-music', { body: { query: addQuery.trim() } });
-      if (error) throw error;
-      setAddResults(data?.tracks ?? []);
-    } catch {
+    setAddResults([]);
+
+    const { total, failed } = await searchAllSources<SearchTrack>({
+      query: addQuery,
+      invoke: (tier, q) => supabase.functions.invoke('search-music', { body: { query: q, tier } }),
+      onTracks: setAddResults,
+    });
+
+    setIsAddSearching(false);
+    if (total === 0 && failed.length > 0) {
       toast({ title: 'Search failed', description: 'Please try again', variant: 'destructive' });
-    } finally {
-      setIsAddSearching(false);
     }
   }, [addQuery, toast]);
 
