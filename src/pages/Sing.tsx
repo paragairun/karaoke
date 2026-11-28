@@ -236,38 +236,6 @@ function ScoreBreakdown({
 // Guide vocals start at 30% (was 40%): audible as a guide, quieter than the singer.
 const DEFAULT_VOCALS_VOLUME = 30;
 
-// ─── The vocal guide starts OFF ───────────────────────────────────────────────
-// It used to start on, at 30%, so every song played the original singer
-// underneath whoever was singing along. That is the one voice a karaoke app
-// should not produce by default: it competes with the singer, it is audible
-// to everyone in the room, and the mic hears it too.
-//
-// Nothing about scoring changes. The scorer compares against a separate,
-// genuinely silent copy of the stem — captured into an analyser that is
-// never connected to a destination — so the guide's volume has never
-// affected a score and still does not.
-//
-// Remembered once set, because someone learning a song wants it every time
-// and should not have to reach for it on each track.
-const VOCALS_PREF_KEY = 'kp_vocal_guide';
-
-function storedVocalGuide(): { enabled: boolean; volume: number } {
-  try {
-    const raw = localStorage.getItem(VOCALS_PREF_KEY);
-    if (!raw) return { enabled: false, volume: DEFAULT_VOCALS_VOLUME };
-    const parsed = JSON.parse(raw);
-    return {
-      enabled: parsed?.enabled === true,
-      volume: typeof parsed?.volume === 'number' && parsed.volume >= 0 && parsed.volume <= 100
-        ? parsed.volume
-        : DEFAULT_VOCALS_VOLUME,
-    };
-  } catch {
-    // Private mode, or something else wrote nonsense to the key.
-    return { enabled: false, volume: DEFAULT_VOCALS_VOLUME };
-  }
-}
-
 const Sing = () => {
   const { trackId } = useParams();
   const navigate = useNavigate();
@@ -303,8 +271,8 @@ const Sing = () => {
   const [partyContext, setPartyContext] = useState<{
     code?: string; queueId?: string; singerName?: string; stageId?: string;
   } | null>(null);
-  const [vocalsVolume, setVocalsVolume] = useState(() => storedVocalGuide().volume);
-  const [vocalsEnabled, setVocalsEnabled] = useState(() => storedVocalGuide().enabled);
+  const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
+  const [vocalsEnabled, setVocalsEnabled] = useState(true);
   // Blob URL derived from a single fetch of the vocals stem — drives both the
   // guide Audio element and vocal-activity analysis (Rule 2: one network request).
   const [vocalsBlobUrl, setVocalsBlobUrl] = useState<string | null>(null);
@@ -862,14 +830,6 @@ const Sing = () => {
   // volume instead of guaranteed silent. Collapsing to one boolean means
   // there's no longer a seam for that kind of desync to hide in.
   const vocalsShouldBeSilent = !vocalsEnabled || vocalsVolume === 0;
-
-  // Remembered across songs and sessions, so someone who wants the guide does
-  // not have to reach for it on every track.
-  useEffect(() => {
-    try {
-      localStorage.setItem(VOCALS_PREF_KEY, JSON.stringify({ enabled: vocalsEnabled, volume: vocalsVolume }));
-    } catch { /* private mode */ }
-  }, [vocalsEnabled, vocalsVolume]);
 
   // ── Audible guide vocals element ────────────────────────────────────────────
   // Recreated when the blob URL is ready (preferred — avoids a second network
