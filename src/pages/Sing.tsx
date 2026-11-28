@@ -101,7 +101,7 @@ import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
-import { openCastPicker } from "@/lib/nativeCast";
+import { openCastPicker, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { Link } from "react-router-dom";
 
@@ -366,12 +366,52 @@ const Sing = () => {
   }, []);
 
   const handleCast = useCallback(async () => {
-    if (await openCastPicker()) return;
+    const backingTrackUrl = separatedAudio?.instrumentalUrl;
+    if (!backingTrackUrl) {
+      toast({
+        title: 'Backing track is still preparing',
+        description: 'Wait until the song is ready, then tap Cast again.',
+      });
+      return;
+    }
+    if (await openCastPicker(backingTrackUrl, track?.title ?? 'KaraokeParty', track?.artist ?? '')) return;
     toast({
       title: 'Casting unavailable',
-      description: "This device has no screen casting settings. Try the cast tile in your phone's quick settings.",
+      description: 'Google Cast could not open on this device. Make sure your phone and TV are on the same Wi-Fi network.',
       variant: 'destructive',
     });
+  }, [toast, separatedAudio?.instrumentalUrl, track?.title, track?.artist]);
+
+  // Once the TV accepts the Cast session, stop phone playback to avoid hearing
+  // the same backing track from both the phone and TV.
+  useEffect(() => {
+    let sessionHandle: { remove(): Promise<void> } | null = null;
+    let errorHandle: { remove(): Promise<void> } | null = null;
+    let alive = true;
+    addCastSessionListener(() => {
+      if (!alive) return;
+      audioRef.current?.pause();
+      vocalsAudioRef.current?.pause();
+      toast({ title: 'Playing on TV', description: 'Lyrics and scoring remain on your phone.' });
+    }).then(handle => {
+      if (alive) sessionHandle = handle;
+      else void handle?.remove();
+    });
+    addCastErrorListener(event => {
+      if (alive) toast({
+        title: 'Casting error',
+        description: event.message ?? 'The TV could not start the backing track.',
+        variant: 'destructive',
+      });
+    }).then(handle => {
+      if (alive) errorHandle = handle;
+      else void handle?.remove();
+    });
+    return () => {
+      alive = false;
+      void sessionHandle?.remove();
+      void errorHandle?.remove();
+    };
   }, [toast]);
 
   const useNativeMic = useMemo(
