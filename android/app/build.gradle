@@ -58,6 +58,14 @@ dependencies {
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
     implementation 'com.google.android.gms:play-services-cast-framework:23.0.0'
+    // Cast 23.0.0 pulls MediaRouter 1.9.0-beta01, which requires AGP 9.1.
+    // Keep the project on AGP 8.13 by strictly selecting the compatible stable 1.8.1 API.
+    constraints {
+        implementation('androidx.mediarouter:mediarouter:1.8.1') {
+            version { strictly '1.8.1' }
+            because 'MediaRouter 1.9.0-beta01 requires Android Gradle Plugin 9.1.0'
+        }
+    }
 }
 
 apply from: 'capacitor.build.gradle'
