@@ -506,8 +506,17 @@ const Index = () => {
       const normalize = (value: string) => cleanTitle(value)
         .toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
       const wantedTitle = normalize(item.title);
+      const wantedArtist = normalize(item.artist);
       const exactTitleMatches = candidates.filter(t => normalize(t.title) === wantedTitle);
-      const pool = exactTitleMatches.length ? exactTitleMatches : candidates;
+      const exactArtistMatches = exactTitleMatches.filter(t => normalize(t.artist) === wantedArtist);
+      // Only compare play counts between versions of the same song. If the
+      // catalogue cannot produce an exact title match, keep its top-ranked
+      // result as a safe fallback rather than letting an unrelated result win.
+      const pool = exactArtistMatches.length
+        ? exactArtistMatches
+        : exactTitleMatches.length
+          ? exactTitleMatches
+          : candidates.slice(0, 1);
       const chosen = pool.reduce<Track | null>((best, current) => {
         if (!best) return current;
         const currentPlays = current.playCount ?? 0;
