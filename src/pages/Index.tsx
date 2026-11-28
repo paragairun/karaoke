@@ -50,6 +50,11 @@ import { useVocalSeparation, warmUpModal } from "@/hooks/useVocalSeparation";
 import { fetchLyricsCached, parseDurationToSeconds } from "@/lib/lyricsClient";
 import { mergeResultRows } from "@/lib/searchResults";
 import { isVoiceSearchSupported, startVoiceSearch } from "@/lib/voiceSearch";
+import {
+  fetchMostPlayed,
+  type MostPlayedClient,
+  type MostPlayedTrack,
+} from "@/lib/mostPlayed";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -117,6 +122,67 @@ function ResultButton({ track, onSelect, compact = false }: {
   );
 }
 
+// One song as a grid card: artwork, then title, then artist and plays.
+//
+// Thumbnail-forward, the way a video or music feed is laid out, rather than
+// the thin rows this page used to show. Artwork is square because album art
+// is square — a 16:9 crop of it loses the middle of the sleeve.
+//
+// Still a single <button>, which is what lets a keyboard or a TV remote's
+// D-pad move through the feed and pick something.
+function SongCard({ track, onSelect }: { track: Track; onSelect: (t: Track) => void }) {
+  const badge = SOURCE_BADGE[track.source] ?? SOURCE_BADGE.saavn;
+  return (
+    <button
+      type="button"
+      data-result-card
+      title={`${track.title} — ${track.artist}`}
+      onClick={() => onSelect(track)}
+      className="group w-full min-w-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+    >
+      <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-muted">
+        {track.thumbnail
+          ? <img
+              src={track.thumbnail}
+              alt=""
+              loading="lazy"
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+            />
+          : <div className="w-full h-full flex items-center justify-center">
+              <Music className="w-8 h-8 text-muted-foreground" />
+            </div>}
+
+        {/* Already separated: this one starts the moment you tap it. Worth
+            saying on the artwork, because it is the difference between
+            singing now and waiting out a GPU job. */}
+        {track.ready && (
+          <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-px rounded bg-background/85 backdrop-blur-sm text-emerald-600 dark:text-emerald-400 text-[0.625rem] font-medium">
+            <Zap className="w-2.5 h-2.5" /> Ready
+          </span>
+        )}
+        {track.long && (
+          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 px-1.5 py-px rounded bg-background/85 backdrop-blur-sm text-amber-700 dark:text-amber-400 text-[0.625rem] font-medium">
+            <Clock className="w-2.5 h-2.5" /> Long
+          </span>
+        )}
+        {/* Duration sits on the artwork, where a feed card puts it. */}
+        {track.duration && (
+          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-px rounded bg-black/75 text-white text-[0.625rem] font-medium tabular-nums">
+            {track.duration}
+          </span>
+        )}
+      </div>
+
+      <p className="mt-2 text-sm font-medium leading-snug line-clamp-2">{track.title}</p>
+      <p className="mt-0.5 text-xs text-muted-foreground truncate">
+        {track.artist}
+        {track.playCount ? ` · ${formatPlayCount(track.playCount)}` : ''}
+      </p>
+      <p className="mt-0.5 text-[0.625rem] text-muted-foreground/70 truncate">{badge.label}</p>
+    </button>
+  );
+}
+
 interface Track {
   id: string;
   title: string;
@@ -135,7 +201,11 @@ interface Track {
   altVersions?: Track[];    // same recording on other albums / sources
 }
 
-const RESULTS_PAGE = 20;   // rows shown before "Show more"
+const RESULTS_PAGE = 24;   // cards shown before "Show more"
+
+// Two across on a phone — album art is square, so one per row would waste
+// half the screen — widening to five on a desktop.
+const CARD_GRID = 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3 gap-y-5 items-start';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -166,8 +236,8 @@ const Index = () => {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
-  const [trendingSongs, setTrendingSongs] = useState<string[]>([]);
-  const [isLoadingTrending, setIsLoadingTrending] = useState(true);
+  const [feed, setFeed] = useState<MostPlayedTrack[]>([]);
+  const [isLoadingFeed, setIsLoadingFeed] = useState(true);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -200,58 +270,25 @@ const Index = () => {
     }
   });
 
-  // ── Trending songs ──────────────────────────────────────────────────────────
+  // ── Most played on the platform ─────────────────────────────────────────────
+  // The default feed. Replaces a "Trending" row that was not trending
+  // anything: it ran three randomly-chosen hardcoded search queries and
+  // showed whatever those catalogues were promoting, which said nothing about
+  // this platform.
+  //
+  // This counts the scores table — every row is somebody who actually sang
+  // here, so most played means most sung. See lib/mostPlayed.ts for the two
+  // paths it uses and why one of them is a fallback.
   useEffect(() => {
-    const currentYear = new Date().getFullYear();
-    const queries = [
-      `new hindi songs ${currentYear}`,
-      `top hindi songs ${currentYear}`,
-      'hindi chart toppers',
-      'latest arijit singh songs',
-      `hindi love songs ${currentYear}`,
-    ];
-
-    const fetchTrending = async () => {
-      try {
-        const picks = [...queries].sort(() => Math.random() - 0.5).slice(0, 3);
-        const results = await Promise.allSettled(
-          picks.map(q => supabase.functions.invoke('search-music', { body: { query: q } }))
-        );
-
-        const seen = new Set<string>();
-        const all: Track[] = [];
-        for (const r of results) {
-          if (r.status === 'fulfilled' && !r.value.error) {
-            for (const t of (r.value.data?.tracks ?? []) as Track[]) {
-              if (!seen.has(t.id)) { seen.add(t.id); all.push(t); }
-            }
-          }
-        }
-
-        // Prefer recent tracks (last 90 days or current/previous year)
-        const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
-        const recent = all.filter(t => {
-          if (t.releaseDate && !isNaN(new Date(t.releaseDate).getTime()))
-            return new Date(t.releaseDate).getTime() >= ninetyDaysAgo;
-          return t.year != null && t.year >= currentYear - 1;
-        });
-
-        const pool = recent.length > 0 ? recent : all;
-        const titles = pool
-          .sort((a, b) => (b.playCount ?? 0) - (a.playCount ?? 0))
-          .map(t => cleanTitle(t.title))
-          .filter((t, i, arr) => t.length > 0 && t.length < 25 && arr.indexOf(t) === i)
-          .slice(0, 4);
-
-        if (titles.length > 0) setTrendingSongs(titles);
-      } catch (err) {
-        console.warn('[Index] Trending fetch failed:', err);
-      } finally {
-        setIsLoadingTrending(false);
-      }
-    };
-
-    fetchTrending();
+    let alive = true;
+    fetchMostPlayed(supabase as unknown as MostPlayedClient)
+      .then(({ tracks, via }) => {
+        if (!alive) return;
+        setFeed(tracks);
+        console.log(`[Index] Feed: ${tracks.length} tracks via ${via}`);
+      })
+      .finally(() => { if (alive) setIsLoadingFeed(false); });
+    return () => { alive = false; };
   }, []);
 
   // ── Search ──────────────────────────────────────────────────────────────────
@@ -322,6 +359,21 @@ const Index = () => {
   const handleSearch = useCallback(() => {
     searchWithQuery(query);
   }, [query, searchWithQuery]);
+
+  // A feed card searches for its song rather than opening it directly.
+  //
+  // It cannot open it directly: a score row records what was sung — title,
+  // artist, artwork, track id — but nothing stores the catalogue's audio URL
+  // against a track id, and separation needs that URL. Guessing a match and
+  // going straight to Sing would sometimes open a twelve-minute remix of the
+  // right song, which is worse than one extra tap.
+  //
+  // So the query is filled in and run, and the cards show what it found.
+  const handleFeedSelect = useCallback((item: MostPlayedTrack) => {
+    const q = [item.title, item.artist].filter(Boolean).join(' ');
+    setQuery(q);
+    searchWithQuery(q);
+  }, [searchWithQuery]);
 
   // ── Voice search ────────────────────────────────────────────────────────────
   // Capability-gated: the button only exists where the browser can actually
@@ -571,26 +623,6 @@ const Index = () => {
               : <Search className="w-4 h-4" />}
           </Button>
         </div>
-
-        {/* Trending tags */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-muted-foreground">
-            {isLoadingTrending ? 'Loading...' : 'Trending'}
-          </span>
-          {isLoadingTrending
-            ? Array.from({ length: 3 }).map((_, i) => (
-                <div key={i} className="h-6 w-16 rounded-full bg-muted animate-pulse" />
-              ))
-            : trendingSongs.map(term => (
-                <button
-                  key={term}
-                  onClick={() => { setQuery(term); searchWithQuery(term); }}
-                  className="text-xs h-7 px-3 rounded-full border border-border bg-background hover:bg-muted text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  {term}
-                </button>
-              ))}
-        </div>
        </div>
       </div>
 
@@ -613,6 +645,58 @@ const Index = () => {
               </div>
             </Link>
           ))}
+        </div>
+      )}
+
+      {/* ── Most played on the platform (shown when no search results) ── */}
+      {!hasSearched && (
+        <div className={`${CONTAINER} pt-2 pb-4`}>
+          <h2 className="text-base font-semibold mb-3">Most played</h2>
+
+          {isLoadingFeed ? (
+            <div className={CARD_GRID}>
+              {Array.from({ length: 10 }).map((_, i) => (
+                <div key={i} className="min-w-0">
+                  <div className="w-full aspect-square rounded-xl bg-muted animate-pulse" />
+                  <div className="mt-2 h-3.5 w-4/5 rounded bg-muted animate-pulse" />
+                  <div className="mt-1.5 h-3 w-2/5 rounded bg-muted animate-pulse" />
+                </div>
+              ))}
+            </div>
+          ) : feed.length === 0 ? (
+            // Nothing sung yet, or scores could not be read. Either way this
+            // is a feed, so it stays quiet rather than showing an error.
+            <p className="text-sm text-muted-foreground">
+              No songs have been sung here yet. Search for one above and be the first.
+            </p>
+          ) : (
+            <div className={CARD_GRID}>
+              {feed.map(item => (
+                <button
+                  key={item.trackId}
+                  type="button"
+                  data-feed-card
+                  title={`${item.title} — ${item.artist}`}
+                  onClick={() => handleFeedSelect(item)}
+                  className="group w-full min-w-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-muted">
+                    {item.thumbnail
+                      ? <img src={item.thumbnail} alt="" loading="lazy"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                      : <div className="w-full h-full flex items-center justify-center">
+                          <Music className="w-8 h-8 text-muted-foreground" />
+                        </div>}
+                    <span className="absolute bottom-1.5 right-1.5 px-1.5 py-px rounded bg-black/75 text-white text-[0.625rem] font-medium tabular-nums">
+                      {item.plays} {item.plays === 1 ? 'sing' : 'sings'}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm font-medium leading-snug line-clamp-2">{item.title}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground truncate">{item.artist}</p>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -722,18 +806,18 @@ const Index = () => {
                 {showingFiltered ? `${filteredTracks.length} of ${tracks.length}` : tracks.length} result{tracks.length !== 1 ? 's' : ''}
                 {showingFiltered && <span className="ml-1 text-primary">(language filtered)</span>}
               </p>
-              {/* 1 column on phones, 2 on tablets/laptops, 3 on very wide
-                  screens. Each result is one button, so keyboards and TV
-                  remotes (D-pad + OK) can move through results and select. */}
-              <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-x-4 gap-y-1 items-start">
+              {/* The same cards as the feed, so searching and browsing look
+                  like one page. Each card is a single <button>, which is what
+                  lets a keyboard or a TV remote's D-pad move through them. */}
+              <div className={CARD_GRID}>
                 {displayTracks.slice(0, visibleCount).map(track => {
                   const alts = track.altVersions ?? [];
                   const open = expandedRows.has(track.id);
                   return (
                     <div key={track.id} className="min-w-0">
-                      <ResultButton track={track} onSelect={handleSelectTrack} />
+                      <SongCard track={track} onSelect={handleSelectTrack} />
                       {alts.length > 0 && (
-                        <div className="pl-[4.25rem] md:pl-[4.75rem] -mt-1 pb-1">
+                        <div className="mt-1">
                           <button
                             type="button"
                             aria-expanded={open}
@@ -747,6 +831,9 @@ const Index = () => {
                             <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} />
                             {open ? 'Hide' : `+${alts.length}`} other version{alts.length !== 1 ? 's' : ''}
                           </button>
+                          {/* Alternates stay compact rows inside the card's
+                              cell: a second grid of artwork here would read
+                              as more results rather than as versions of one. */}
                           {open && (
                             <div className="mt-1 space-y-0.5">
                               {alts.map(alt => (
