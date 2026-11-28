@@ -1,63 +1,76 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { canOpenCastPicker, openCastPicker, __resetCastForTest } from './nativeCast';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { addCastErrorListener, addCastSessionListener, openCastPicker } from './nativeCast';
 
-let fakePlugin: Record<string, ReturnType<typeof vi.fn>>;
-let isNative = true;
+const mocks = vi.hoisted(() => ({
+  plugin: {
+    openCastPicker: vi.fn(),
+    addListener: vi.fn(),
+  },
+}));
 
 vi.mock('@capacitor/core', () => ({
-  Capacitor: { isNativePlatform: () => isNative },
-  registerPlugin: () => fakePlugin,
+  Capacitor: { isNativePlatform: () => true },
+  registerPlugin: () => mocks.plugin,
 }));
 
 beforeEach(() => {
-  __resetCastForTest();
-  isNative = true;
-  fakePlugin = {
-    isAvailable: vi.fn().mockResolvedValue({ available: true }),
-    openCastPicker: vi.fn().mockResolvedValue({ opened: 'android.settings.CAST_SETTINGS' }),
-  };
-});
-
-describe('canOpenCastPicker', () => {
-  it('is true in the app when the plugin is there', async () => {
-    expect(await canOpenCastPicker()).toBe(true);
-  });
-
-  it('is false on the web, where there is no system picker to open', async () => {
-    isNative = false;
-    expect(await canOpenCastPicker()).toBe(false);
-  });
-
-  it('is false on an APK older than the plugin', async () => {
-    // server.url means this JavaScript ships independently of the APK and is
-    // usually ahead of it. A build without the native half must hide the
-    // button, not show one that fails on tap.
-    fakePlugin.isAvailable.mockRejectedValue(new Error('not implemented'));
-    expect(await canOpenCastPicker()).toBe(false);
-  });
-
-  it('asks only once', async () => {
-    await canOpenCastPicker();
-    await canOpenCastPicker();
-    expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
-  });
+  vi.clearAllMocks();
+  mocks.plugin.openCastPicker.mockResolvedValue({ opened: 'google-cast' });
+  mocks.plugin.addListener.mockResolvedValue({ remove: vi.fn().mockResolvedValue(undefined) });
 });
 
 describe('openCastPicker', () => {
-  it('opens the picker', async () => {
-    expect(await openCastPicker()).toBe(true);
-    expect(fakePlugin.openCastPicker).toHaveBeenCalled();
+  it('opens the Google Cast chooser with the backing track metadata', async () => {
+    const result = await openCastPicker(
+      'https://karaokeparty.in/audio/backing-track.mp3',
+      'Example Song',
+      'Example Artist',
+    );
+
+    expect(result).toBe(true);
+    expect(mocks.plugin.openCastPicker).toHaveBeenCalledWith({
+      mediaUrl: 'https://karaokeparty.in/audio/backing-track.mp3',
+      title: 'Example Song',
+      artist: 'Example Artist',
+    });
   });
 
-  it('reports failure rather than throwing, so the caller can say so', async () => {
-    // Some devices have no casting settings at all. A button that silently
-    // does nothing is worse than one that explains itself.
-    fakePlugin.openCastPicker.mockRejectedValue(new Error('no such activity'));
-    expect(await openCastPicker()).toBe(false);
+  it('rejects non-HTTPS media URLs without opening the chooser', async () => {
+    const result = await openCastPicker('http://example.com/song.mp3', 'Song', 'Artist');
+
+    expect(result).toBe(false);
+    expect(mocks.plugin.openCastPicker).not.toHaveBeenCalled();
   });
 
-  it('does nothing on the web', async () => {
-    isNative = false;
-    expect(await openCastPicker()).toBe(false);
+  it('returns false when the native plugin cannot open the chooser', async () => {
+    mocks.plugin.openCastPicker.mockRejectedValueOnce(new Error('Cast unavailable'));
+
+    const result = await openCastPicker(
+      'https://karaokeparty.in/audio/backing-track.mp3',
+      'Example Song',
+      'Example Artist',
+    );
+
+    expect(result).toBe(false);
+  });
+});
+
+describe('Cast event listeners', () => {
+  it('subscribes to the cast-session-started event', async () => {
+    const listener = vi.fn();
+
+    const handle = await addCastSessionListener(listener);
+
+    expect(handle).not.toBeNull();
+    expect(mocks.plugin.addListener).toHaveBeenCalledWith('castSessionStarted', listener);
+  });
+
+  it('subscribes to the cast-error event', async () => {
+    const listener = vi.fn();
+
+    const handle = await addCastErrorListener(listener);
+
+    expect(handle).not.toBeNull();
+    expect(mocks.plugin.addListener).toHaveBeenCalledWith('castError', listener);
   });
 });
