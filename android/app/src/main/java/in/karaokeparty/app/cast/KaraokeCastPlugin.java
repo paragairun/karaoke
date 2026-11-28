@@ -17,11 +17,7 @@ import com.google.android.gms.cast.MediaMetadata;
 import com.google.android.gms.cast.framework.CastButtonFactory;
 import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
-import com.google.android.gms.cast.framework.SessionManager;
 import com.google.android.gms.cast.framework.SessionManagerListener;
-import com.google.android.gms.common.images.WebImage;
-
-import android.net.Uri;
 import android.util.Log;
 
 @CapacitorPlugin(name = "KaraokeCast")
