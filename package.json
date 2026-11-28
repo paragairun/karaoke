@@ -68,7 +68,7 @@
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^0.9.9",
     "zod": "^3.25.76",
-    "@capacitor/app": "^8.0.2"
+    "@capacitor/app": "^8.1.0"
   },
   "devDependencies": {
     "@capacitor/assets": "^3.0.5",
