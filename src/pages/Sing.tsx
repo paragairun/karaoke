@@ -374,12 +374,17 @@ const Sing = () => {
       });
       return;
     }
-    if (await openCastPicker(backingTrackUrl, track?.title ?? 'KaraokeParty', track?.artist ?? '')) return;
-    toast({
-      title: 'Casting unavailable',
-      description: 'Google Cast could not open on this device. Make sure your phone and TV are on the same Wi-Fi network.',
-      variant: 'destructive',
-    });
+    try {
+      await openCastPicker(backingTrackUrl, track?.title ?? 'KaraokeParty', track?.artist ?? '');
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('[cast] Picker launch failed:', error);
+      toast({
+        title: 'Cast could not open',
+        description: detail.slice(0, 240),
+        variant: 'destructive',
+      });
+    }
   }, [toast, separatedAudio?.instrumentalUrl, track?.title, track?.artist]);
 
   // Once the TV accepts the Cast session, stop phone playback to avoid hearing
