@@ -2,6 +2,7 @@ package in.karaokeparty.app.cast;
 
 import android.app.Activity;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
@@ -95,33 +96,38 @@ public class KaraokeCastPlugin extends Plugin {
                     return;
                 }
 
-                // MediaRouteButton must be attached to an Activity window before
-                // showDialog() can display Google's standard device chooser.
+                // MediaRouteButton.showDialog() requires an attached view and a
+                // FragmentActivity. Use a 1x1 INVISIBLE anchor (not a transparent
+                // touch target) and open the chooser directly. The visible Cast
+                // control in Sing.tsx is the only user-facing button.
                 if (routeButton != null && routeButton.getParent() instanceof ViewGroup) {
                     ((ViewGroup) routeButton.getParent()).removeView(routeButton);
                 }
                 routeButton = new MediaRouteButton(activity);
                 CastButtonFactory.setUpMediaRouteButton(activity, routeButton);
-                // Attach a real-sized route button to the Activity window and
-                // invoke its normal click handler. The previous 1x1 button plus
-                // direct showDialog() call could silently fail on some devices.
+                routeButton.setContentDescription("Google Cast dialog anchor");
+                routeButton.setVisibility(View.INVISIBLE);
+
                 FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                        (int) (48 * activity.getResources().getDisplayMetrics().density),
-                        (int) (48 * activity.getResources().getDisplayMetrics().density),
+                        1,
+                        1,
                         Gravity.TOP | Gravity.START
                 );
-                routeButton.setAlpha(0.01f);
-                routeButton.setContentDescription("Open Google Cast device picker");
                 ((ViewGroup) activity.getWindow().getDecorView()).addView(routeButton, params);
                 routeButton.post(() -> {
-                    boolean clicked = routeButton != null && routeButton.performClick();
-                    Log.i(TAG, "Google Cast route button click dispatched: " + clicked);
-                    if (clicked) {
-                        JSObject result = new JSObject();
-                        result.put("opened", "google-cast-picker");
-                        call.resolve(result);
-                    } else {
-                        call.reject("Google Cast device picker could not be opened. Check Google Play services and Wi-Fi.");
+                    try {
+                        boolean shown = routeButton != null && routeButton.showDialog();
+                        Log.i(TAG, "Google Cast chooser shown: " + shown);
+                        if (shown) {
+                            JSObject result = new JSObject();
+                            result.put("opened", "google-cast-picker");
+                            call.resolve(result);
+                        } else {
+                            call.reject("Google Cast device chooser could not be displayed. The Android activity may not support the Cast dialog.");
+                        }
+                    } catch (Exception dialogError) {
+                        Log.e(TAG, "Google Cast chooser could not be displayed", dialogError);
+                        call.reject("Google Cast chooser failed: " + dialogError.getClass().getSimpleName() + ": " + dialogError.getMessage(), dialogError);
                     }
                 });
             } catch (Exception e) {
