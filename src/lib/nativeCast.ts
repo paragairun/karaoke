@@ -32,13 +32,25 @@ async function loadPlugin(): Promise<KaraokeCastPlugin | null> {
 /** Opens Google's Cast device chooser and queues the backing MP3 for the selected TV. */
 export async function openCastPicker(mediaUrl: string, title: string, artist: string): Promise<boolean> {
   const p = await loadPlugin();
-  if (!p || !mediaUrl.startsWith('https://')) return false;
+  if (!p) {
+    throw new Error('The Android Google Cast plugin is not available in this app build.');
+  }
+  if (!mediaUrl.startsWith('https://')) {
+    throw new Error('The backing-track URL is missing or is not HTTPS.');
+  }
+
   try {
-    await p.openCastPicker({ mediaUrl, title, artist });
+    const result = await p.openCastPicker({ mediaUrl, title, artist });
+    console.info('[cast] Native picker request accepted:', result.opened);
     return true;
-  } catch (e) {
-    console.info('[cast] Could not open Google Cast picker:', e);
-    return false;
+  } catch (error) {
+    console.error('[cast] Native Google Cast plugin rejected the picker request:', error);
+    const message = error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : JSON.stringify(error);
+    throw new Error(message || 'The native Google Cast plugin failed without returning an error message.');
   }
 }
 
