@@ -374,6 +374,10 @@ const Sing = () => {
       });
       return;
     }
+    toast({
+      title: 'Opening Cast devices',
+      description: 'Looking for TVs and Chromecast devices on your Wi-Fi.',
+    });
     try {
       await openCastPicker(backingTrackUrl, track?.title ?? 'KaraokeParty', track?.artist ?? '');
     } catch (error) {
