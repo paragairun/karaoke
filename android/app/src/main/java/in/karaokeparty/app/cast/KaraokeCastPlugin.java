@@ -25,6 +25,7 @@ public class KaraokeCastPlugin extends Plugin {
     private static final String TAG = "KaraokeCast";
 
     private CastContext castContext;
+    private String castInitializationError;
     private SessionManagerListener<CastSession> sessionListener;
     private MediaRouteButton routeButton;
     private String pendingMediaUrl;
