@@ -37,6 +37,7 @@ public class KaraokeCastPlugin extends Plugin {
         super.load();
         try {
             castContext = CastContext.getSharedInstance(getContext());
+            castInitializationError = null;
             sessionListener = new SessionManagerListener<CastSession>() {
                 @Override public void onSessionStarted(CastSession session, String sessionId) { loadPendingMedia(session); }
                 @Override public void onSessionResumed(CastSession session, boolean wasSuspended) { loadPendingMedia(session); }
@@ -50,7 +51,8 @@ public class KaraokeCastPlugin extends Plugin {
             };
             castContext.getSessionManager().addSessionManagerListener(sessionListener, CastSession.class);
         } catch (Exception e) {
-            Log.e(TAG, "Google Cast initialization failed", e);
+            castInitializationError = e.getClass().getSimpleName() + ": " + e.getMessage();
+            Log.e(TAG, "Google Cast initialization failed: " + castInitializationError, e);
         }
     }
 
@@ -74,7 +76,15 @@ public class KaraokeCastPlugin extends Plugin {
 
         activity.runOnUiThread(() -> {
             try {
-                if (castContext == null) castContext = CastContext.getSharedInstance(getContext());
+                if (castContext == null) {
+                    try {
+                        castContext = CastContext.getSharedInstance(getContext());
+                        castInitializationError = null;
+                    } catch (Exception initError) {
+                        castInitializationError = initError.getClass().getSimpleName() + ": " + initError.getMessage();
+                        throw initError;
+                    }
+                }
 
                 CastSession current = castContext.getSessionManager().getCurrentCastSession();
                 if (current != null && current.isConnected()) {
@@ -116,7 +126,10 @@ public class KaraokeCastPlugin extends Plugin {
                 });
             } catch (Exception e) {
                 Log.e(TAG, "Unable to show Google Cast picker", e);
-                call.reject("Unable to open Google Cast device picker.", e);
+                String detail = castInitializationError != null
+                        ? castInitializationError
+                        : e.getClass().getSimpleName() + ": " + e.getMessage();
+                call.reject("Google Cast picker failed: " + detail, e);
             }
         });
     }
