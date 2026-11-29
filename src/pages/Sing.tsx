@@ -366,6 +366,14 @@ const Sing = () => {
   }, []);
 
   const handleCast = useCallback(async () => {
+    // Diagnostic: prove that the visible React button is receiving the tap
+    // before checking audio state or invoking the native Capacitor plugin.
+    console.info('[cast] Cast button tap reached Sing.tsx handleCast');
+    toast({
+      title: 'Cast button tapped',
+      description: 'The app received your tap. Opening the Google Cast picker…',
+    });
+
     const backingTrackUrl = separatedAudio?.instrumentalUrl;
     if (!backingTrackUrl) {
       toast({
