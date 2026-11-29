@@ -91,16 +91,27 @@ public class KaraokeCastPlugin extends Plugin {
                 }
                 routeButton = new MediaRouteButton(activity);
                 CastButtonFactory.setUpMediaRouteButton(activity, routeButton);
-                FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START);
+                // Attach a real-sized route button to the Activity window and
+                // invoke its normal click handler. The previous 1x1 button plus
+                // direct showDialog() call could silently fail on some devices.
+                FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                        (int) (48 * activity.getResources().getDisplayMetrics().density),
+                        (int) (48 * activity.getResources().getDisplayMetrics().density),
+                        Gravity.TOP | Gravity.START
+                );
                 routeButton.setAlpha(0.01f);
+                routeButton.setContentDescription("Open Google Cast device picker");
                 ((ViewGroup) activity.getWindow().getDecorView()).addView(routeButton, params);
                 routeButton.post(() -> {
-                    boolean shown = routeButton != null && routeButton.showDialog();
-                    if (!shown) Log.w(TAG, "Google Cast device chooser could not be shown");
-                    JSObject result = new JSObject();
-                    result.put("opened", shown ? "google-cast-picker" : "unavailable");
-                    if (shown) call.resolve(result);
-                    else call.reject("Google Cast device picker is unavailable on this device.");
+                    boolean clicked = routeButton != null && routeButton.performClick();
+                    Log.i(TAG, "Google Cast route button click dispatched: " + clicked);
+                    if (clicked) {
+                        JSObject result = new JSObject();
+                        result.put("opened", "google-cast-picker");
+                        call.resolve(result);
+                    } else {
+                        call.reject("Google Cast device picker could not be opened. Check Google Play services and Wi-Fi.");
+                    }
                 });
             } catch (Exception e) {
                 Log.e(TAG, "Unable to show Google Cast picker", e);
