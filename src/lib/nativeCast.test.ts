@@ -1,35 +1,44 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { addCastErrorListener, addCastSessionListener, hideNativeCastButton, updateNativeCastButton } from './nativeCast';
-const mocks = vi.hoisted(() => ({ plugin: { updateCastButton: vi.fn(), hideCastButton: vi.fn(), addListener: vi.fn() } }));
-vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true }, registerPlugin: () => mocks.plugin }));
+import { addCastErrorListener, addCastSessionListener, openCastPicker } from './nativeCast';
+
+const mocks = vi.hoisted(() => ({
+  plugin: { openCastPicker: vi.fn(), addListener: vi.fn() },
+}));
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { isNativePlatform: () => true },
+  registerPlugin: () => mocks.plugin,
+}));
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.plugin.updateCastButton.mockResolvedValue({ visible: true, enabled: true });
-  mocks.plugin.hideCastButton.mockResolvedValue(undefined);
+  mocks.plugin.openCastPicker.mockResolvedValue({ opened: 'google-cast-picker' });
   mocks.plugin.addListener.mockResolvedValue({ remove: vi.fn().mockResolvedValue(undefined) });
 });
-describe('native Cast button', () => {
-  it('positions the native control and passes the backing-track metadata', async () => {
-    const bounds = { x: 280, y: 12, width: 40, height: 40 };
-    await updateNativeCastButton(bounds, 'https://karaokeparty.in/audio/backing-track.mp3', 'Example Song', 'Example Artist');
-    expect(mocks.plugin.updateCastButton).toHaveBeenCalledWith({ bounds, mediaUrl: 'https://karaokeparty.in/audio/backing-track.mp3', title: 'Example Song', artist: 'Example Artist' });
+
+describe('openCastPicker', () => {
+  it('opens the native chooser with the prepared backing track and metadata', async () => {
+    await openCastPicker('https://karaokeparty.in/audio/backing-track.mp3', 'Example Song', 'Example Artist');
+    expect(mocks.plugin.openCastPicker).toHaveBeenCalledWith({
+      mediaUrl: 'https://karaokeparty.in/audio/backing-track.mp3',
+      title: 'Example Song',
+      artist: 'Example Artist',
+    });
   });
-  it('does not pass a non-HTTPS URL to the native SDK', async () => {
-    await updateNativeCastButton({ x: 0, y: 0, width: 40, height: 40 }, 'http://example.com/song.mp3', 'Song', 'Artist');
-    expect(mocks.plugin.updateCastButton).toHaveBeenCalledWith(expect.objectContaining({ mediaUrl: null }));
-  });
-  it('hides the native control when leaving Sing', async () => {
-    await hideNativeCastButton();
-    expect(mocks.plugin.hideCastButton).toHaveBeenCalledOnce();
+  it('rejects a missing or non-HTTPS backing track before calling native code', async () => {
+    await expect(openCastPicker('http://example.com/song.mp3', 'Song', 'Artist')).rejects.toThrow('HTTPS');
+    expect(mocks.plugin.openCastPicker).not.toHaveBeenCalled();
   });
 });
 describe('Cast event listeners', () => {
   it('subscribes to cast-session-started', async () => {
-    const listener = vi.fn(); const handle = await addCastSessionListener(listener);
-    expect(handle).not.toBeNull(); expect(mocks.plugin.addListener).toHaveBeenCalledWith('castSessionStarted', listener);
+    const listener = vi.fn();
+    const handle = await addCastSessionListener(listener);
+    expect(handle).not.toBeNull();
+    expect(mocks.plugin.addListener).toHaveBeenCalledWith('castSessionStarted', listener);
   });
   it('subscribes to cast-error', async () => {
-    const listener = vi.fn(); const handle = await addCastErrorListener(listener);
-    expect(handle).not.toBeNull(); expect(mocks.plugin.addListener).toHaveBeenCalledWith('castError', listener);
+    const listener = vi.fn();
+    const handle = await addCastErrorListener(listener);
+    expect(handle).not.toBeNull();
+    expect(mocks.plugin.addListener).toHaveBeenCalledWith('castError', listener);
   });
 });
