@@ -1,38 +1,26 @@
-// Native Google Cast bridge. The website remains independent of the Android plugin.
+// Native Google Cast bridge. The web page owns the visible Cast control.
 interface CastEvent { connected?: boolean; message?: string; }
 interface CastListenerHandle { remove(): Promise<void>; }
-interface CastButtonBounds { x: number; y: number; width: number; height: number; }
 interface KaraokeCastPlugin {
-  updateCastButton(options: { bounds: CastButtonBounds; mediaUrl: string | null; title: string; artist: string }): Promise<{ visible: boolean; enabled: boolean }>;
-  hideCastButton(): Promise<void>;
+  openCastPicker(options: { mediaUrl: string; title: string; artist: string }): Promise<{ opened: string }>;
   addListener(eventName: 'castSessionStarted' | 'castError', listener: (event: CastEvent) => void): Promise<CastListenerHandle>;
 }
 let plugin: KaraokeCastPlugin | null = null;
-async function loadPlugin(): Promise<KaraokeCastPlugin | null> {
+async function loadPlugin(): Promise<KaraokeCastPlugin> {
   if (plugin) return plugin;
-  try {
-    const { registerPlugin, Capacitor } = await import('@capacitor/core');
-    if (!Capacitor.isNativePlatform()) return null;
-    plugin = registerPlugin<KaraokeCastPlugin>('KaraokeCast');
-    return plugin;
-  } catch { return null; }
+  const { registerPlugin, Capacitor } = await import('@capacitor/core');
+  if (!Capacitor.isNativePlatform()) throw new Error('Google Cast is available in the Android app only.');
+  plugin = registerPlugin<KaraokeCastPlugin>('KaraokeCast');
+  return plugin;
 }
-export async function updateNativeCastButton(bounds: CastButtonBounds, mediaUrl: string | null, title: string, artist: string): Promise<void> {
+export async function openCastPicker(mediaUrl: string, title: string, artist: string): Promise<void> {
+  if (!mediaUrl.startsWith('https://')) throw new Error('The backing-track URL is missing or is not HTTPS.');
   const p = await loadPlugin();
-  if (!p) return;
-  await p.updateCastButton({ bounds, mediaUrl: mediaUrl?.startsWith('https://') ? mediaUrl : null, title, artist });
-}
-export async function hideNativeCastButton(): Promise<void> {
-  const p = await loadPlugin();
-  if (p) await p.hideCastButton();
+  await p.openCastPicker({ mediaUrl, title, artist });
 }
 export async function addCastSessionListener(listener: (event: CastEvent) => void): Promise<CastListenerHandle | null> {
-  const p = await loadPlugin();
-  if (!p) return null;
-  try { return await p.addListener('castSessionStarted', listener); } catch { return null; }
+  try { return await (await loadPlugin()).addListener('castSessionStarted', listener); } catch { return null; }
 }
 export async function addCastErrorListener(listener: (event: CastEvent) => void): Promise<CastListenerHandle | null> {
-  const p = await loadPlugin();
-  if (!p) return null;
-  try { return await p.addListener('castError', listener); } catch { return null; }
+  try { return await (await loadPlugin()).addListener('castError', listener); } catch { return null; }
 }
