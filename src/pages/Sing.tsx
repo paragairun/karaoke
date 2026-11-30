@@ -77,10 +77,11 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { CastControl } from "@/components/karaoke/CastControl";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save, Cast } from "lucide-react";
+import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save } from "lucide-react";
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
@@ -1471,11 +1472,7 @@ const Sing = () => {
           <p className="text-xs text-muted-foreground truncate">{track?.artist}</p>
         </div>
         {/* The Android app overlays the official Google Cast audio-device control here. */}
-        {canCast && (
-          <Button variant="ghost" size="icon" onClick={handleCast} title="Cast to TV" aria-label="Cast to TV">
-            <Cast className="w-5 h-5" />
-          </Button>
-        )}
+        <CastControl visible={canCast} onCast={handleCast} />
       </header>
 
       {/* ── Separation wait screen ──
