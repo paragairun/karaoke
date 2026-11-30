@@ -1481,7 +1481,7 @@ const Sing = () => {
           <h1 className="font-semibold text-sm truncate">{track?.title || 'Loading...'}</h1>
           <p className="text-xs text-muted-foreground truncate">{track?.artist}</p>
         </div>
-        {/* Opens the Android system cast settings; mirroring is started there. */}
+        {/* The Android app overlays the official Google Cast audio-device control here. */}
         {canCast && (
           <Button
             variant="ghost"
