@@ -2,6 +2,7 @@ package in.karaokeparty.app.cast;
 import android.app.Activity;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -77,6 +78,16 @@ public class KaraokeCastPlugin extends Plugin {
                     routeButton.setMinimumHeight(0);
                     routeButton.setPadding(0, 0, 0, 0);
                     CastButtonFactory.setUpMediaRouteButton(activity, routeButton);
+                    // When a Cast session is already connected, the SDK button
+                    // opens its controller. Queue the newly selected song on
+                    // this same real button tap before the SDK handles it.
+                    routeButton.setOnTouchListener((view, event) -> {
+                        if (event.getAction() == MotionEvent.ACTION_UP && castContext != null) {
+                            CastSession current = castContext.getSessionManager().getCurrentCastSession();
+                            if (current != null && current.isConnected()) loadPendingMedia(current);
+                        }
+                        return false;
+                    });
                 }
                 ViewGroup decor = (ViewGroup) decorView;
                 if (routeButton.getParent() == null || routeButton.getParent() != decor) {
