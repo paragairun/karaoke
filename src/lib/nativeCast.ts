@@ -1,22 +1,13 @@
-// Native Google Cast bridge for the Android app.
-// The web app runs independently of the APK, so the native plugin is optional.
-interface CastEvent {
-  connected?: boolean;
-  message?: string;
-}
-interface CastListenerHandle {
-  remove(): Promise<void>;
-}
+// Native Google Cast bridge. The website remains independent of the Android plugin.
+interface CastEvent { connected?: boolean; message?: string; }
+interface CastListenerHandle { remove(): Promise<void>; }
+interface CastButtonBounds { x: number; y: number; width: number; height: number; }
 interface KaraokeCastPlugin {
-  openCastPicker(options: { mediaUrl: string; title: string; artist: string }): Promise<{ opened: string }>;
-  addListener(
-    eventName: 'castSessionStarted' | 'castError',
-    listener: (event: CastEvent) => void,
-  ): Promise<CastListenerHandle>;
+  updateCastButton(options: { bounds: CastButtonBounds; mediaUrl: string | null; title: string; artist: string }): Promise<{ visible: boolean; enabled: boolean }>;
+  hideCastButton(): Promise<void>;
+  addListener(eventName: 'castSessionStarted' | 'castError', listener: (event: CastEvent) => void): Promise<CastListenerHandle>;
 }
-
 let plugin: KaraokeCastPlugin | null = null;
-
 async function loadPlugin(): Promise<KaraokeCastPlugin | null> {
   if (plugin) return plugin;
   try {
@@ -24,57 +15,24 @@ async function loadPlugin(): Promise<KaraokeCastPlugin | null> {
     if (!Capacitor.isNativePlatform()) return null;
     plugin = registerPlugin<KaraokeCastPlugin>('KaraokeCast');
     return plugin;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
-/** Opens Google's Cast device chooser and queues the backing MP3 for the selected TV. */
-export async function openCastPicker(mediaUrl: string, title: string, artist: string): Promise<boolean> {
+export async function updateNativeCastButton(bounds: CastButtonBounds, mediaUrl: string | null, title: string, artist: string): Promise<void> {
   const p = await loadPlugin();
-  if (!p) {
-    throw new Error('The Android Google Cast plugin is not available in this app build.');
-  }
-  if (!mediaUrl.startsWith('https://')) {
-    throw new Error('The backing-track URL is missing or is not HTTPS.');
-  }
-
-  try {
-    const result = await p.openCastPicker({ mediaUrl, title, artist });
-    console.info('[cast] Native picker request accepted:', result.opened);
-    return true;
-  } catch (error) {
-    console.error('[cast] Native Google Cast plugin rejected the picker request:', error);
-    const message = error instanceof Error
-      ? error.message
-      : typeof error === 'string'
-        ? error
-        : JSON.stringify(error);
-    throw new Error(message || 'The native Google Cast plugin failed without returning an error message.');
-  }
+  if (!p) return;
+  await p.updateCastButton({ bounds, mediaUrl: mediaUrl?.startsWith('https://') ? mediaUrl : null, title, artist });
 }
-
-/** Notify the page when the TV session starts so local playback does not double up. */
-export async function addCastSessionListener(
-  listener: (event: CastEvent) => void,
-): Promise<CastListenerHandle | null> {
+export async function hideNativeCastButton(): Promise<void> {
+  const p = await loadPlugin();
+  if (p) await p.hideCastButton();
+}
+export async function addCastSessionListener(listener: (event: CastEvent) => void): Promise<CastListenerHandle | null> {
   const p = await loadPlugin();
   if (!p) return null;
-  try {
-    return await p.addListener('castSessionStarted', listener);
-  } catch {
-    return null;
-  }
+  try { return await p.addListener('castSessionStarted', listener); } catch { return null; }
 }
-
-export async function addCastErrorListener(
-  listener: (event: CastEvent) => void,
-): Promise<CastListenerHandle | null> {
+export async function addCastErrorListener(listener: (event: CastEvent) => void): Promise<CastListenerHandle | null> {
   const p = await loadPlugin();
   if (!p) return null;
-  try {
-    return await p.addListener('castError', listener);
-  } catch {
-    return null;
-  }
+  try { return await p.addListener('castError', listener); } catch { return null; }
 }
