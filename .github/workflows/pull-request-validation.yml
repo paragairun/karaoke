@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, fix/cast-picker-visible-web-control, ci/enable-cast-pr-validation]
   workflow_dispatch:
 
 permissions:
