@@ -101,7 +101,7 @@ import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
-import { openCastPicker, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
+import { updateNativeCastButton, hideNativeCastButton, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { Link } from "react-router-dom";
 
@@ -355,41 +355,47 @@ const Sing = () => {
 
   const compactLayout = shortLandscape;
 
-  // Shown only in the app, and only on a build that has the plugin. There is
-  // no equivalent on the web: a page cannot open the system cast picker.
+  // Android uses the actual Google Cast SDK button. The web control reserves
+  // its header slot but is not visible or interactive on Android.
   const [canCast, setCanCast] = useState(false);
-  useEffect(() => {
-    // Show the Cast control in the Android app even when the native plugin
-    // cannot be probed. Hiding it on a failed capability check made the
-    // control disappear entirely; the click handler already reports failure.
-    setCanCast(Capacitor.isNativePlatform());
-  }, []);
+  useEffect(() => { setCanCast(Capacitor.isNativePlatform()); }, []);
 
-  const handleCast = useCallback(async () => {
-    const backingTrackUrl = separatedAudio?.instrumentalUrl;
-    if (!backingTrackUrl) {
-      toast({
-        title: 'Backing track is still preparing',
-        description: 'Wait until the song is ready, then tap Cast again.',
-      });
-      return;
+  useEffect(() => {
+    if (!canCast) return;
+    let disposed = false;
+    let observer: ResizeObserver | null = null;
+    const sync = () => {
+      const anchor = document.querySelector<HTMLButtonElement>('[data-native-cast-anchor]');
+      if (!anchor || disposed) return;
+      const r = anchor.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      void updateNativeCastButton(
+        { x: r.left, y: r.top, width: r.width, height: r.height },
+        separatedAudio?.instrumentalUrl ?? null,
+        track?.title ?? 'KaraokeParty',
+        track?.artist ?? '',
+      ).catch(error => console.error('[cast] Native Cast control setup failed:', error));
+    };
+    sync();
+    const anchor = document.querySelector<HTMLButtonElement>('[data-native-cast-anchor]');
+    const header = anchor?.closest('header');
+    if (anchor && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(sync);
+      observer.observe(anchor);
+      if (header) observer.observe(header);
     }
-    toast({
-      title: 'Opening Cast devices',
-      description: 'Looking for TVs and Chromecast devices on your Wi-Fi.',
-    });
-    try {
-      await openCastPicker(backingTrackUrl, track?.title ?? 'KaraokeParty', track?.artist ?? '');
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error('[cast] Picker launch failed:', error);
-      toast({
-        title: 'Cast could not open',
-        description: detail.slice(0, 240),
-        variant: 'destructive',
-      });
-    }
-  }, [toast, separatedAudio?.instrumentalUrl, track?.title, track?.artist]);
+    window.addEventListener('resize', sync);
+    window.addEventListener('orientationchange', sync);
+    window.addEventListener('scroll', sync, true);
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', sync);
+      window.removeEventListener('scroll', sync, true);
+      void hideNativeCastButton().catch(error => console.warn('[cast] Native Cast control cleanup failed:', error));
+    };
+  }, [canCast, separatedAudio?.instrumentalUrl, track?.title, track?.artist]);
 
   // Once the TV accepts the Cast session, stop phone playback to avoid hearing
   // the same backing track from both the phone and TV.
@@ -1477,7 +1483,16 @@ const Sing = () => {
         </div>
         {/* Opens the Android system cast settings; mirroring is started there. */}
         {canCast && (
-          <Button variant="ghost" size="icon" onClick={handleCast} title="Cast to TV" aria-label="Cast to TV">
+          <Button
+            variant="ghost"
+            size="icon"
+            data-native-cast-anchor
+            title="Cast to TV"
+            aria-label="Cast to TV"
+            aria-hidden="true"
+            tabIndex={-1}
+            className="opacity-0 pointer-events-none"
+          >
             <Cast className="w-5 h-5" />
           </Button>
         )}
