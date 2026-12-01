@@ -40,11 +40,6 @@ describe("CastControl", () => {
     expect(style.visibility).not.toBe("hidden");
     expect(style.opacity).not.toBe("0");
     expect(style.pointerEvents).not.toBe("none");
-    const style = window.getComputedStyle(buttons[0]);
-    expect(style.display).not.toBe("none");
-    expect(style.visibility).not.toBe("hidden");
-    expect(style.opacity).not.toBe("0");
-    expect(style.pointerEvents).not.toBe("none");
   });
 
   it("calls the supplied picker handler when the visible button is clicked", () => {
