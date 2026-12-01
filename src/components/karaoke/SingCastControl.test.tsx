@@ -30,7 +30,7 @@ describe("SingCastControl integration", () => {
   });
 
   async function renderAndClick(props: {
-    visible?: boolean;
+    visible: boolean;
     mediaUrl?: string | null;
     title?: string;
     artist?: string;
