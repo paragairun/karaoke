@@ -77,11 +77,10 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { SingCastControl } from "@/components/karaoke/SingCastControl";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save } from "lucide-react";
+import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save, Cast } from "lucide-react";
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
@@ -102,7 +101,7 @@ import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
-import { addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
+import { updateNativeCastButton, hideNativeCastButton, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { Link } from "react-router-dom";
 
@@ -356,10 +355,47 @@ const Sing = () => {
 
   const compactLayout = shortLandscape;
 
-  // Keep the visible Cast control in the web UI. The native plugin only
-  // opens Google's official device chooser in response to this button tap.
+  // Android uses the official Google Cast SDK button in the header slot.
+  // This web button is only a geometry anchor; it is never clickable or visible.
   const [canCast, setCanCast] = useState(false);
   useEffect(() => { setCanCast(Capacitor.isNativePlatform()); }, []);
+
+  useEffect(() => {
+    if (!canCast) return;
+    let disposed = false;
+    let observer: ResizeObserver | null = null;
+    const sync = () => {
+      const anchor = document.querySelector<HTMLButtonElement>('[data-native-cast-anchor]');
+      if (!anchor || disposed) return;
+      const r = anchor.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      void updateNativeCastButton(
+        { x: r.left, y: r.top, width: r.width, height: r.height },
+        separatedAudio?.instrumentalUrl ?? null,
+        track?.title ?? 'KaraokeParty',
+        track?.artist ?? '',
+      ).catch(error => console.error('[cast] Native Cast control setup failed:', error));
+    };
+    sync();
+    const anchor = document.querySelector<HTMLButtonElement>('[data-native-cast-anchor]');
+    const header = anchor?.closest('header');
+    if (anchor && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(sync);
+      observer.observe(anchor);
+      if (header) observer.observe(header);
+    }
+    window.addEventListener('resize', sync);
+    window.addEventListener('orientationchange', sync);
+    window.addEventListener('scroll', sync, true);
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', sync);
+      window.removeEventListener('scroll', sync, true);
+      void hideNativeCastButton().catch(error => console.warn('[cast] Native Cast control cleanup failed:', error));
+    };
+  }, [canCast, separatedAudio?.instrumentalUrl, track?.title, track?.artist]);
 
   // Once the TV accepts the Cast session, stop phone playback to avoid hearing
   // the same backing track from both the phone and TV.
@@ -1445,14 +1481,21 @@ const Sing = () => {
           <h1 className="font-semibold text-sm truncate">{track?.title || 'Loading...'}</h1>
           <p className="text-xs text-muted-foreground truncate">{track?.artist}</p>
         </div>
-        {/* Single visible Cast control; integration and native bridge are tested together. */}
-        <SingCastControl
-          visible={canCast}
-          mediaUrl={separatedAudio?.instrumentalUrl}
-          title={track?.title}
-          artist={track?.artist}
-          toast={toast}
-        />
+        {/* The Android SDK overlays its real, visible Cast button in this reserved slot. */}
+        {canCast && (
+          <Button
+            variant="ghost"
+            size="icon"
+            data-native-cast-anchor
+            title="Cast to TV"
+            aria-label="Cast to TV"
+            aria-hidden="true"
+            tabIndex={-1}
+            className="opacity-0 pointer-events-none"
+          >
+            <Cast className="w-5 h-5" />
+          </Button>
+        )}
       </header>
 
       {/* ── Separation wait screen ──
