@@ -2,6 +2,7 @@ package in.karaokeparty.app.cast;
 import android.app.Activity;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -51,66 +52,80 @@ public class KaraokeCastPlugin extends Plugin {
         castContext.getSessionManager().addSessionManagerListener(sessionListener, CastSession.class);
     }
 
-    // The visible Cast control is rendered by Sing.tsx. This native method
-    // opens the official AndroidX chooser from that user-initiated tap.
-    @PluginMethod public void openCastPicker(PluginCall call) {
+    // The real visible SDK control occupies the reserved Cast slot in the Sing
+    // header. Its own click listener opens the official Google Cast chooser.
+    @PluginMethod public void updateCastButton(PluginCall call) {
         Activity activity = getActivity();
         if (activity == null) { call.reject("The app is not in the foreground."); return; }
+        JSObject bounds = call.getObject("bounds");
+        if (bounds == null) { call.reject("The Cast button position was not provided."); return; }
         String url = call.getString("mediaUrl");
-        if (url == null || !url.startsWith("https://")) {
-            call.reject("The backing track is not ready to cast.");
-            return;
-        }
-        pendingMediaUrl = url;
+        pendingMediaUrl = url != null && url.startsWith("https://") ? url : null;
         pendingTitle = call.getString("title", "KaraokeParty");
         pendingArtist = call.getString("artist", "");
+        final double x = bounds.optDouble("x", 0), y = bounds.optDouble("y", 0);
+        final double w = bounds.optDouble("width", 0), h = bounds.optDouble("height", 0);
 
         activity.runOnUiThread(() -> {
             try {
                 initialiseCast();
                 View decorView = activity.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) {
-                    call.reject("The Android window cannot host the Cast chooser.");
-                    return;
-                }
+                if (!(decorView instanceof ViewGroup)) { call.reject("The Android window cannot host the native Cast control."); return; }
                 if (routeButton == null) {
                     routeButton = new MediaRouteButton(activity);
-                    routeButton.setContentDescription("Google Cast chooser anchor");
+                    routeButton.setContentDescription("Cast to TV");
                     routeButton.setMinimumWidth(0);
                     routeButton.setMinimumHeight(0);
                     routeButton.setPadding(0, 0, 0, 0);
                     CastButtonFactory.setUpMediaRouteButton(activity, routeButton);
-                    // The web Cast icon is the only visible/touchable control.
-                    // Keep a real, attached native SDK view so showDialog()
-                    // has a FragmentActivity window, without overlaying the UI.
-                    routeButton.setAlpha(0f);
-                    routeButton.setClickable(false);
-                    routeButton.setFocusable(false);
-                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                            Math.round(48 * getContext().getResources().getDisplayMetrics().density),
-                            Math.round(48 * getContext().getResources().getDisplayMetrics().density),
-                            Gravity.TOP | Gravity.LEFT);
-                    ((ViewGroup) decorView).addView(routeButton, lp);
+                    // When a Cast session is already connected, the SDK button
+                    // opens its controller. Queue the newly selected song on
+                    // this same real button tap before the SDK handles it.
+                    routeButton.setOnTouchListener((view, event) -> {
+                        if (event.getAction() == MotionEvent.ACTION_UP && castContext != null) {
+                            CastSession current = castContext.getSessionManager().getCurrentCastSession();
+                            if (current != null && current.isConnected()) loadPendingMedia(current);
+                        }
+                        return false;
+                    });
                 }
-
-                CastSession current = castContext.getSessionManager().getCurrentCastSession();
-                if (current != null && current.isConnected()) {
-                    loadPendingMedia(current);
+                ViewGroup decor = (ViewGroup) decorView;
+                if (routeButton.getParent() == null || routeButton.getParent() != decor) {
+                    if (routeButton.getParent() instanceof ViewGroup) ((ViewGroup) routeButton.getParent()).removeView(routeButton);
+                    FrameLayout.LayoutParams initial = new FrameLayout.LayoutParams(1, 1);
+                    initial.gravity = Gravity.TOP | Gravity.LEFT;
+                    decor.addView(routeButton, initial);
                 }
-                boolean shown = routeButton.showDialog();
-                Log.i(TAG, "Google Cast chooser shown: " + shown);
-                if (!shown) {
-                    call.reject("Google Cast device chooser was not displayed. Check whether another Cast dialog is already open.");
-                    return;
-                }
+                int[] webLoc = new int[2], decorLoc = new int[2];
+                getBridge().getWebView().getLocationOnScreen(webLoc);
+                decorView.getLocationOnScreen(decorLoc);
+                float density = getContext().getResources().getDisplayMetrics().density;
+                int left = webLoc[0] - decorLoc[0] + Math.round((float) x * density);
+                int top = webLoc[1] - decorLoc[1] + Math.round((float) y * density);
+                int width = Math.max(1, Math.round((float) w * density));
+                int height = Math.max(1, Math.round((float) h * density));
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(width, height);
+                lp.gravity = Gravity.TOP | Gravity.LEFT;
+                lp.leftMargin = left;
+                lp.topMargin = top;
+                routeButton.setLayoutParams(lp);
+                routeButton.setVisibility(View.VISIBLE);
+                routeButton.setEnabled(pendingMediaUrl != null);
                 JSObject result = new JSObject();
-                result.put("opened", "google-cast-picker");
+                result.put("visible", true);
+                result.put("enabled", pendingMediaUrl != null);
                 call.resolve(result);
             } catch (Exception e) {
-                Log.e(TAG, "Unable to open Google Cast chooser", e);
-                call.reject("Google Cast chooser failed: " + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+                Log.e(TAG, "Unable to attach visible Google Cast button", e);
+                call.reject("Google Cast control initialisation failed: " + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
             }
         });
+    }
+
+    @PluginMethod public void hideCastButton(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null || routeButton == null) { call.resolve(); return; }
+        activity.runOnUiThread(() -> { if (routeButton != null) routeButton.setVisibility(View.GONE); call.resolve(); });
     }
 
     private void loadPendingMedia(CastSession session) {
