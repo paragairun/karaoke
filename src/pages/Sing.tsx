@@ -77,7 +77,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { CastControl } from "@/components/karaoke/CastControl";
+import { SingCastControl } from "@/components/karaoke/SingCastControl";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -102,7 +102,7 @@ import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
-import { openCastPicker, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
+import { addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { Link } from "react-router-dom";
 
@@ -360,32 +360,6 @@ const Sing = () => {
   // opens Google's official device chooser in response to this button tap.
   const [canCast, setCanCast] = useState(false);
   useEffect(() => { setCanCast(Capacitor.isNativePlatform()); }, []);
-
-  const handleCast = useCallback(async () => {
-    const backingTrackUrl = separatedAudio?.instrumentalUrl;
-    if (!backingTrackUrl) {
-      toast({
-        title: 'Backing track is still preparing',
-        description: 'Wait until the song is ready, then tap Cast again.',
-      });
-      return;
-    }
-    toast({
-      title: 'Opening Cast devices',
-      description: 'Looking for TVs and Chromecast devices on your Wi-Fi.',
-    });
-    try {
-      await openCastPicker(backingTrackUrl, track?.title ?? 'KaraokeParty', track?.artist ?? '');
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error('[cast] Picker launch failed:', error);
-      toast({
-        title: 'Cast could not open',
-        description: detail.slice(0, 240),
-        variant: 'destructive',
-      });
-    }
-  }, [toast, separatedAudio?.instrumentalUrl, track?.title, track?.artist]);
 
   // Once the TV accepts the Cast session, stop phone playback to avoid hearing
   // the same backing track from both the phone and TV.
@@ -1471,8 +1445,14 @@ const Sing = () => {
           <h1 className="font-semibold text-sm truncate">{track?.title || 'Loading...'}</h1>
           <p className="text-xs text-muted-foreground truncate">{track?.artist}</p>
         </div>
-        {/* The Android app overlays the official Google Cast audio-device control here. */}
-        <CastControl visible={canCast} onCast={handleCast} />
+        {/* Single visible Cast control; integration and native bridge are tested together. */}
+        <SingCastControl
+          visible={canCast}
+          mediaUrl={separatedAudio?.instrumentalUrl}
+          title={track?.title}
+          artist={track?.artist}
+          toast={toast}
+        />
       </header>
 
       {/* ── Separation wait screen ──
