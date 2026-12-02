@@ -333,7 +333,7 @@ const Index = () => {
 
   useEffect(() => {
     let alive = true;
-    let refreshTimer: ReturnType<typeof window.setTimeout> | null = null;
+    let refreshTimer: number | null = null;
     feedMountedRef.current = true;
 
     const refreshWhenVisible = () => {
