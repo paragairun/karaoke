@@ -245,6 +245,9 @@ const Index = () => {
   // Words of the search whose results are on screen (recorded with each click).
   const lastSearchRef = useRef('');
   const pendingConfirmLeaveRef = useRef<(() => void) | null>(null);
+  const feedRef = useRef<MostPlayedTrack[]>([]);
+  const feedMountedRef = useRef(false);
+  const feedRefreshSequenceRef = useRef(0);
 
   // ── Language filter from Profile.tsx ───────────────────────────────────────
   useEffect(() => {
@@ -272,45 +275,107 @@ const Index = () => {
   });
 
   // ── Most played on the platform ─────────────────────────────────────────────
-  // The default feed. Replaces a "Trending" row that was not trending
-  // anything: it ran three randomly-chosen hardcoded search queries and
-  // showed whatever those catalogues were promoting, which said nothing about
-  // this platform.
-  //
-  // This counts the scores table — every row is somebody who actually sang
-  // here, so most played means most sung. See lib/mostPlayed.ts for the two
-  // paths it uses and why one of them is a fallback.
+  // Counts come from Karaoke Party's scores table (not catalogue play counts).
+  // Every refresh replaces the whole ranked list, so a song that overtakes
+  // another also moves to the correct card position.
+  const refreshMostPlayed = useCallback(async () => {
+    const requestId = ++feedRefreshSequenceRef.current;
+    const { tracks: latestTracks, via } = await fetchMostPlayed(
+      supabase as unknown as MostPlayedClient,
+    );
+    if (!feedMountedRef.current || requestId !== feedRefreshSequenceRef.current) return;
+
+    // Preserve known Ready states for songs already on screen. Only ask the
+    // edge function about newly entering cards, not all 24 cards every poll.
+    const knownReady = new Map<string, boolean>(
+      feedRef.current
+        .filter(track => track.ready !== undefined)
+        .map(track => [track.trackId, track.ready as boolean] as const),
+    );
+    const nextTracks = latestTracks.map(track => (
+      knownReady.has(track.trackId)
+        ? { ...track, ready: knownReady.get(track.trackId) }
+        : track
+    ));
+    feedRef.current = nextTracks;
+    setFeed(nextTracks);
+    console.log(`[Index] Feed refreshed: ${nextTracks.length} tracks via ${via}`);
+
+    const newTrackIds = nextTracks
+      .filter(track => !knownReady.has(track.trackId))
+      .map(track => track.trackId);
+    if (newTrackIds.length === 0) return;
+
+    try {
+      const { data, error } = await supabase.functions.invoke('search-music', {
+        body: { tier: 'ready-check', trackIds: newTrackIds },
+      });
+      if (!feedMountedRef.current || requestId !== feedRefreshSequenceRef.current) return;
+      if (error) {
+        console.warn('[Index] Most Played readiness check failed:', error);
+        return;
+      }
+      const readyIds = new Set<string>(
+        Array.isArray(data?.readyIds) ? data.readyIds : [],
+      );
+      const checkedIds = new Set(newTrackIds);
+      const checkedTracks = feedRef.current.map(track => (
+        checkedIds.has(track.trackId)
+          ? { ...track, ready: readyIds.has(track.trackId) }
+          : track
+      ));
+      feedRef.current = checkedTracks;
+      setFeed(checkedTracks);
+    } catch (error) {
+      console.warn('[Index] Most Played readiness check failed:', error);
+    }
+  }, []);
+
   useEffect(() => {
     let alive = true;
-    fetchMostPlayed(supabase as unknown as MostPlayedClient)
-      .then(({ tracks, via }) => {
-        if (!alive) return;
-        setFeed(tracks);
-        console.log(`[Index] Feed: ${tracks.length} tracks via ${via}`);
+    let refreshTimer: number | null = null;
+    feedMountedRef.current = true;
 
-        // Check all Most Played IDs in one batch so cards can show the same
-        // Ready badge as search results when both separated stems already exist.
-        if (tracks.length > 0) {
-          supabase.functions.invoke('search-music', {
-            body: { tier: 'ready-check', trackIds: tracks.map(track => track.trackId) },
-          }).then(({ data, error }) => {
-            if (!alive) return;
-            if (error) {
-              console.warn('[Index] Most Played readiness check failed:', error);
-              return;
-            }
-            const readyIds = new Set<string>(
-              Array.isArray(data?.readyIds) ? data.readyIds : [],
-            );
-            setFeed(tracks.map(track => ({ ...track, ready: readyIds.has(track.trackId) })));
-          }).catch(error => {
-            console.warn('[Index] Most Played readiness check failed:', error);
-          });
-        }
-      })
-      .finally(() => { if (alive) setIsLoadingFeed(false); });
-    return () => { alive = false; };
-  }, []);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      // Coalesce focus and visibility events into one database refresh.
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        if (alive) void refreshMostPlayed();
+      }, 500);
+    };
+
+    // The feed is refreshed on entry, every 30 seconds while visible, and
+    // immediately after the visitor returns to the app. This avoids exposing
+    // individual score rows through Realtime while keeping counts current.
+    void refreshMostPlayed()
+      .catch(error => console.warn('[Index] Most Played refresh failed:', error))
+      .finally(() => {
+        if (alive) setIsLoadingFeed(false);
+      });
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshMostPlayed().catch(error => {
+          console.warn('[Index] Most Played refresh failed:', error);
+        });
+      }
+    }, 30_000);
+
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+
+    return () => {
+      alive = false;
+      feedMountedRef.current = false;
+      feedRefreshSequenceRef.current++;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      window.clearInterval(pollTimer);
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [refreshMostPlayed]);
 
   // ── Search ──────────────────────────────────────────────────────────────────
   const searchWithQuery = useCallback(async (q: string) => {
