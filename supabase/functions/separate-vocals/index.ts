@@ -262,30 +262,32 @@ async function checkStorageCache(
   admin: ReturnType<typeof createClient>,
   trackId: string,
 ): Promise<StemUrls | null> {
-  const [onMedia, listing] = await Promise.all([
-    mediaReadyIds([trackId]),
-    admin.storage.from(STORAGE_BUCKET).list(trackId),
-  ]);
-  const names = new Set((listing.data ?? []).map((f) => f.name));
-  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const paths = storagePaths(trackId);
-  const pitch = names.has("pitch.json") ? { pitchUrl: publicUrl(supabaseUrl, paths.pitch) } : {};
-
+  // Most migrated Ready tracks live on the media server. Check it first and
+  // return immediately; listing Supabase Storage just to discover optional
+  // pitch.json adds latency to the common cache-hit path.
+  const onMedia = await mediaReadyIds([trackId]);
   if (onMedia?.has(trackId)) {
     return {
       instrumentalUrl: mediaAudioUrl(trackId, "instrumental.mp3"),
       vocalsUrl: mediaAudioUrl(trackId, "vocals.mp3"),
-      ...pitch,
     };
   }
-  if (names.has("instrumental.mp3") && names.has("vocals.mp3")) {
-    return {
-      instrumentalUrl: publicUrl(supabaseUrl, paths.instrumental),
-      vocalsUrl: publicUrl(supabaseUrl, paths.vocals),
-      ...pitch,
-    };
-  }
-  return null;
+
+  // Older tracks may still exist only in Supabase Storage.
+  const { data: listing } = await admin.storage.from(STORAGE_BUCKET).list(trackId);
+  const names = new Set((listing ?? []).map((f) => f.name));
+  if (!names.has("instrumental.mp3") || !names.has("vocals.mp3")) return null;
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+  const paths = storagePaths(trackId);
+  const pitch = names.has("pitch.json")
+    ? { pitchUrl: publicUrl(supabaseUrl, paths.pitch) }
+    : {};
+  return {
+    instrumentalUrl: publicUrl(supabaseUrl, paths.instrumental),
+    vocalsUrl: publicUrl(supabaseUrl, paths.vocals),
+    ...pitch,
+  };
 }
 
 // Stores the melody. Best-effort and separate from the stems: a failure
