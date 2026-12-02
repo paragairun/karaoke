@@ -842,9 +842,7 @@ const Index = () => {
                     )}
                   </div>
                   <p className="mt-2 text-sm font-medium leading-snug line-clamp-2">{item.title}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground truncate">
-                    {item.artist}{item.plays > 0 ? ` · ${formatPlayCount(item.plays)} plays` : ''}
-                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground truncate">{item.artist}</p>
                 </button>
               ))}
             </div>
