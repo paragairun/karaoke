@@ -497,7 +497,7 @@ const Index = () => {
   };
 
   // ── Track selection ─────────────────────────────────────────────────────────
-  const handleSelectTrack = useCallback((track: Track) => {
+  const handleSelectTrack = useCallback((track: Track, cachedSeparation?: { instrumentalUrl: string; vocalsUrl?: string; pitchUrl?: string; fromCache?: boolean }) => {
     // Record the click (row number counts result rows from 1; a pick from
     // "other versions" carries its row's number and isAlt).
     const row = tracks.findIndex(t => t.id === track.id || t.altVersions?.some(a => a.id === track.id));
@@ -536,28 +536,23 @@ const Index = () => {
         sessionStorage.setItem('prefetchedLyrics', JSON.stringify({ ...result, trackId: track.id }));
     }).catch(() => {/* non-fatal */});
 
-    // Caching now lives server-side (Supabase Storage, checked inside the
-    // separate-vocals edge function) — there's no cheap local check anymore
-    // to decide whether to skip the warmup ping. Fire both unconditionally;
-    // the warmup ping is lightweight and harmless even on a Storage cache
-    // hit (the edge function just won't end up needing Modal at all).
-    warmUpModal();
-    // songMeta lets the edge function compute a canonical cache key
-    // (title+artist+duration) so this song hits the shared Storage cache
-    // even if it was already separated from a different source earlier.
-    separateVocals(track.audioUrl, 'fast', track.id, {
-      title: track.title,
-      artist: track.artist,
-      durationSeconds: parseDurationToSeconds(track.duration) ?? 0,
-    });
+    if (cachedSeparation) {
+      sessionStorage.setItem('prefetchedSeparatedAudio', JSON.stringify({ trackId: track.id, ...cachedSeparation }));
+    } else {
+      sessionStorage.removeItem('prefetchedSeparatedAudio');
+      warmUpModal();
+      separateVocals(track.audioUrl, 'fast', track.id, {
+        title: track.title,
+        artist: track.artist,
+        durationSeconds: parseDurationToSeconds(track.duration) ?? 0,
+      });
+    }
 
     navigate(`/sing/${track.id}`);
   }, [navigate, separateVocals, tracks, session?.access_token]);
 
-  // A Most Played card is a one-tap action. Its score row has the song's
-  // identity, but not the catalogue audio URL, so resolve the recording in the
-  // background, compare both catalogues, and open the strongest-played match
-  // directly instead of sending the user to an intermediate search-results page.
+  // Ready Most Played cards use the shared processed-audio cache directly.
+  // Catalogue lookup remains the fallback if either cached stem is unavailable.
   const handleFeedSelect = useCallback(async (item: MostPlayedTrack) => {
     if (resolvingFeedId) return;
     const q = [item.title, item.artist].filter(Boolean).join(' ');
@@ -566,6 +561,33 @@ const Index = () => {
     setResolvingFeedId(item.trackId);
 
     try {
+      if (item.ready) {
+        const { data, error } = await supabase.functions.invoke('separate-vocals', {
+          body: { action: 'cached', trackId: item.trackId },
+        });
+        if (!error && data?.ready && data?.instrumentalUrl && data?.vocalsUrl) {
+          const cachedTrack: Track = {
+            id: item.trackId,
+            title: item.title,
+            artist: item.artist,
+            thumbnail: item.thumbnail,
+            duration: '0:00',
+            source: item.source === 'gaana' ? 'gaana' : 'saavn',
+            audioUrl: '',
+            language: item.language,
+            ready: true,
+          };
+          handleSelectTrack(cachedTrack, {
+            instrumentalUrl: data.instrumentalUrl,
+            vocalsUrl: data.vocalsUrl,
+            pitchUrl: data.pitchUrl,
+            fromCache: true,
+          });
+          return;
+        }
+        if (error) console.warn('[Index] Most Played cache lookup failed; using catalogue fallback:', error);
+      }
+
       const responses = await Promise.all([
         supabase.functions.invoke('search-music', { body: { query: q, tier: 'jiosaavn' } }),
         supabase.functions.invoke('search-music', { body: { query: q, tier: 'gaana' } }),
@@ -586,17 +608,12 @@ const Index = () => {
         }
       }
 
-      // Match the song title first so a similarly named track by another
-      // artist cannot win just because its catalogue play count is higher.
       const normalize = (value: string) => cleanTitle(value)
         .toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
       const wantedTitle = normalize(item.title);
       const wantedArtist = normalize(item.artist);
       const exactTitleMatches = candidates.filter(t => normalize(t.title) === wantedTitle);
       const exactArtistMatches = exactTitleMatches.filter(t => normalize(t.artist) === wantedArtist);
-      // Only compare play counts between versions of the same song. If the
-      // catalogue cannot produce an exact title match, keep its top-ranked
-      // result as a safe fallback rather than letting an unrelated result win.
       const pool = exactArtistMatches.length
         ? exactArtistMatches
         : exactTitleMatches.length
@@ -617,7 +634,7 @@ const Index = () => {
       }
       handleSelectTrack(chosen);
     } catch (error) {
-      console.error('[Index] Could not resolve Most Played song:', error);
+      console.error('[Index] Could not open Most Played song:', error);
       toast({ title: 'Could not load song', description: 'Please try again.', variant: 'destructive' });
     } finally {
       setResolvingFeedId(null);

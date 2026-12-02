@@ -61,7 +61,7 @@ import { useState, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { recordSeparationTiming } from '@/lib/separationEstimate';
 
-interface SeparationResult {
+export interface SeparationResult {
   instrumentalUrl: string;
   vocalsUrl?: string;
   pitchUrl?: string;   // reference melody (pitch.json); absent for songs not yet processed
@@ -432,6 +432,13 @@ export function useVocalSeparation() {
     }
   }, []);
 
+  const adoptCachedSeparation = useCallback((result: SeparationResult) => {
+    setSeparatedAudio({ ...result, fromCache: true });
+    setError(null);
+    setProgress('');
+    setIsProcessing(false);
+  }, []);
+
   const reset = useCallback(() => {
     if (abortControllerRef.current) abortControllerRef.current.abort();
     setIsProcessing(false);
@@ -440,5 +447,5 @@ export function useVocalSeparation() {
     setSeparatedAudio(null);
   }, []);
 
-  return { isProcessing, progress, error, separatedAudio, separateVocals, reset, activeTier };
+  return { isProcessing, progress, error, separatedAudio, separateVocals, adoptCachedSeparation, reset, activeTier };
 }
