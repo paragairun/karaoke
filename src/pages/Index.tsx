@@ -272,45 +272,81 @@ const Index = () => {
   });
 
   // ── Most played on the platform ─────────────────────────────────────────────
-  // The default feed. Replaces a "Trending" row that was not trending
-  // anything: it ran three randomly-chosen hardcoded search queries and
-  // showed whatever those catalogues were promoting, which said nothing about
-  // this platform.
-  //
-  // This counts the scores table — every row is somebody who actually sang
-  // here, so most played means most sung. See lib/mostPlayed.ts for the two
-  // paths it uses and why one of them is a fallback.
+  // Counts come from Karaoke Party's scores table (not catalogue play counts).
+  // Every refresh replaces the whole ranked list, so a song that overtakes
+  // another also moves to the correct card position.
+  const refreshMostPlayed = useCallback(async () => {
+    const { tracks: latestTracks, via } = await fetchMostPlayed(
+      supabase as unknown as MostPlayedClient,
+    );
+    setFeed(latestTracks);
+    console.log(`[Index] Feed refreshed: ${latestTracks.length} tracks via ${via}`);
+
+    // Keep the Ready badge in sync with the newly ranked cards.
+    if (latestTracks.length > 0) {
+      try {
+        const { data, error } = await supabase.functions.invoke('search-music', {
+          body: { tier: 'ready-check', trackIds: latestTracks.map(track => track.trackId) },
+        });
+        if (error) {
+          console.warn('[Index] Most Played readiness check failed:', error);
+          return;
+        }
+        const readyIds = new Set<string>(
+          Array.isArray(data?.readyIds) ? data.readyIds : [],
+        );
+        setFeed(latestTracks.map(track => ({ ...track, ready: readyIds.has(track.trackId) })));
+      } catch (error) {
+        console.warn('[Index] Most Played readiness check failed:', error);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     let alive = true;
-    fetchMostPlayed(supabase as unknown as MostPlayedClient)
-      .then(({ tracks, via }) => {
-        if (!alive) return;
-        setFeed(tracks);
-        console.log(`[Index] Feed: ${tracks.length} tracks via ${via}`);
+    let refreshTimer: ReturnType<typeof window.setTimeout> | null = null;
 
-        // Check all Most Played IDs in one batch so cards can show the same
-        // Ready badge as search results when both separated stems already exist.
-        if (tracks.length > 0) {
-          supabase.functions.invoke('search-music', {
-            body: { tier: 'ready-check', trackIds: tracks.map(track => track.trackId) },
-          }).then(({ data, error }) => {
-            if (!alive) return;
-            if (error) {
-              console.warn('[Index] Most Played readiness check failed:', error);
-              return;
-            }
-            const readyIds = new Set<string>(
-              Array.isArray(data?.readyIds) ? data.readyIds : [],
-            );
-            setFeed(tracks.map(track => ({ ...track, ready: readyIds.has(track.trackId) })));
-          }).catch(error => {
-            console.warn('[Index] Most Played readiness check failed:', error);
-          });
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      // Coalesce bursts of score inserts into one feed refresh.
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        if (alive) void refreshMostPlayed();
+      }, 700);
+    };
+
+    void refreshMostPlayed().finally(() => {
+      if (alive) setIsLoadingFeed(false);
+    });
+
+    // A successful score insert by anyone updates the live home feed and its
+    // ranking. If Realtime is unavailable, focus/visibility refreshes still
+    // ensure the cards are current when the visitor returns to the app.
+    const channel = supabase
+      .channel('most-played-home-feed')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'scores' },
+        refreshWhenVisible,
+      )
+      .subscribe(status => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.warn('[Index] Most Played realtime subscription unavailable:', status);
         }
-      })
-      .finally(() => { if (alive) setIsLoadingFeed(false); });
-    return () => { alive = false; };
-  }, []);
+      });
+
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+
+    return () => {
+      alive = false;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      void supabase.removeChannel(channel);
+    };
+  }, [refreshMostPlayed]);
 
   // ── Search ──────────────────────────────────────────────────────────────────
   const searchWithQuery = useCallback(async (q: string) => {
@@ -777,7 +813,9 @@ const Index = () => {
                     )}
                   </div>
                   <p className="mt-2 text-sm font-medium leading-snug line-clamp-2">{item.title}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground truncate">{item.artist}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground truncate">
+                    {item.artist}{item.plays > 0 ? ` · ${formatPlayCount(item.plays)} plays` : ''}
+                  </p>
                 </button>
               ))}
             </div>
