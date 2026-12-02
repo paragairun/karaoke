@@ -668,6 +668,22 @@ serve(async (req) => {
       }
     }
 
+    // ── Cache-only lookup for Ready Most Played cards ─────────────────────
+    // Never starts Modal and does not need a catalogue source URL.
+    if (action === "cached") {
+      const trackId = body.trackId as string | undefined;
+      if (!trackId || !isValidTrackId(trackId)) return json({ error: "Invalid trackId" }, 400);
+      const admin = createClient(
+        Deno.env.get("SUPABASE_URL")!,
+        Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      );
+      const cached = await checkStorageCache(admin, trackId);
+      if (!cached) return json({ ready: false });
+      if (!cached.pitchUrl) runInBackground(backfillPitch(admin, trackId, cached.vocalsUrl));
+      console.log("[separate-vocals] Cache-only HIT for Most Played track", trackId);
+      return json({ ...cached, ready: true, fromCache: true });
+    }
+
     // ── Separate — the new global-cache-aware flow ─────────────────────────
     if (action === "separate") {
       const audioUrl = body.audioUrl as string | undefined;

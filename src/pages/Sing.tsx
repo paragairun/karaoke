@@ -324,6 +324,7 @@ const Sing = () => {
     isProcessing: isLoadingFromCache,
     separatedAudio,
     separateVocals: loadFromCache,
+    adoptCachedSeparation,
     activeTier,
     error: separationError,
   } = useVocalSeparation();
@@ -593,6 +594,28 @@ const Sing = () => {
     fetchLyrics(parsed.title, parsed.artist, parsed.album, parsed.duration, parsed.language);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackId, navigate]);
+
+  // Consume a verified cache result handed off by a Ready Most Played card.
+  useEffect(() => {
+    if (!track?.id) return;
+    const stored = sessionStorage.getItem('prefetchedSeparatedAudio');
+    if (!stored) return;
+    try {
+      const cached = JSON.parse(stored);
+      if (cached?.trackId === track.id && cached?.instrumentalUrl && cached?.vocalsUrl) {
+        adoptCachedSeparation({
+          instrumentalUrl: cached.instrumentalUrl,
+          vocalsUrl: cached.vocalsUrl,
+          pitchUrl: cached.pitchUrl,
+          fromCache: true,
+        });
+      }
+    } catch (error) {
+      console.warn('[Sing] Could not restore prefetched separated audio:', error);
+    } finally {
+      sessionStorage.removeItem('prefetchedSeparatedAudio');
+    }
+  }, [track?.id, adoptCachedSeparation]);
 
   // ── Cold/warm Modal state for the wait-screen estimate ─────────────────────
   // If the warmup ping is still in flight, start with the warm estimate and
