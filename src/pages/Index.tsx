@@ -245,6 +245,9 @@ const Index = () => {
   // Words of the search whose results are on screen (recorded with each click).
   const lastSearchRef = useRef('');
   const pendingConfirmLeaveRef = useRef<(() => void) | null>(null);
+  const feedRef = useRef<MostPlayedTrack[]>([]);
+  const feedMountedRef = useRef(false);
+  const feedRefreshSequenceRef = useRef(0);
 
   // ── Language filter from Profile.tsx ───────────────────────────────────────
   useEffect(() => {
@@ -276,75 +279,97 @@ const Index = () => {
   // Every refresh replaces the whole ranked list, so a song that overtakes
   // another also moves to the correct card position.
   const refreshMostPlayed = useCallback(async () => {
+    const requestId = ++feedRefreshSequenceRef.current;
     const { tracks: latestTracks, via } = await fetchMostPlayed(
       supabase as unknown as MostPlayedClient,
     );
-    setFeed(latestTracks);
-    console.log(`[Index] Feed refreshed: ${latestTracks.length} tracks via ${via}`);
+    if (!feedMountedRef.current || requestId !== feedRefreshSequenceRef.current) return;
 
-    // Keep the Ready badge in sync with the newly ranked cards.
-    if (latestTracks.length > 0) {
-      try {
-        const { data, error } = await supabase.functions.invoke('search-music', {
-          body: { tier: 'ready-check', trackIds: latestTracks.map(track => track.trackId) },
-        });
-        if (error) {
-          console.warn('[Index] Most Played readiness check failed:', error);
-          return;
-        }
-        const readyIds = new Set<string>(
-          Array.isArray(data?.readyIds) ? data.readyIds : [],
-        );
-        setFeed(latestTracks.map(track => ({ ...track, ready: readyIds.has(track.trackId) })));
-      } catch (error) {
+    // Preserve known Ready states for songs already on screen. Only ask the
+    // edge function about newly entering cards, not all 24 cards every poll.
+    const knownReady = new Map(feedRef.current.map(track => [track.trackId, track.ready]));
+    const nextTracks = latestTracks.map(track => (
+      knownReady.has(track.trackId)
+        ? { ...track, ready: knownReady.get(track.trackId) }
+        : track
+    ));
+    feedRef.current = nextTracks;
+    setFeed(nextTracks);
+    console.log(`[Index] Feed refreshed: ${nextTracks.length} tracks via ${via}`);
+
+    const newTrackIds = nextTracks
+      .filter(track => !knownReady.has(track.trackId))
+      .map(track => track.trackId);
+    if (newTrackIds.length === 0) return;
+
+    try {
+      const { data, error } = await supabase.functions.invoke('search-music', {
+        body: { tier: 'ready-check', trackIds: newTrackIds },
+      });
+      if (!feedMountedRef.current || requestId !== feedRefreshSequenceRef.current) return;
+      if (error) {
         console.warn('[Index] Most Played readiness check failed:', error);
+        return;
       }
+      const readyIds = new Set<string>(
+        Array.isArray(data?.readyIds) ? data.readyIds : [],
+      );
+      const checkedIds = new Set(newTrackIds);
+      const checkedTracks = feedRef.current.map(track => (
+        checkedIds.has(track.trackId)
+          ? { ...track, ready: readyIds.has(track.trackId) }
+          : track
+      ));
+      feedRef.current = checkedTracks;
+      setFeed(checkedTracks);
+    } catch (error) {
+      console.warn('[Index] Most Played readiness check failed:', error);
     }
   }, []);
 
   useEffect(() => {
     let alive = true;
     let refreshTimer: ReturnType<typeof window.setTimeout> | null = null;
+    feedMountedRef.current = true;
 
     const refreshWhenVisible = () => {
       if (document.visibilityState !== 'visible') return;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      // Coalesce bursts of score inserts into one feed refresh.
+      // Coalesce focus and visibility events into one database refresh.
       refreshTimer = window.setTimeout(() => {
         refreshTimer = null;
         if (alive) void refreshMostPlayed();
-      }, 700);
+      }, 500);
     };
 
-    void refreshMostPlayed().finally(() => {
-      if (alive) setIsLoadingFeed(false);
-    });
-
-    // A successful score insert by anyone updates the live home feed and its
-    // ranking. If Realtime is unavailable, focus/visibility refreshes still
-    // ensure the cards are current when the visitor returns to the app.
-    const channel = supabase
-      .channel('most-played-home-feed')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'scores' },
-        refreshWhenVisible,
-      )
-      .subscribe(status => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          console.warn('[Index] Most Played realtime subscription unavailable:', status);
-        }
+    // The feed is refreshed on entry, every 30 seconds while visible, and
+    // immediately after the visitor returns to the app. This avoids exposing
+    // individual score rows through Realtime while keeping counts current.
+    void refreshMostPlayed()
+      .catch(error => console.warn('[Index] Most Played refresh failed:', error))
+      .finally(() => {
+        if (alive) setIsLoadingFeed(false);
       });
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshMostPlayed().catch(error => {
+          console.warn('[Index] Most Played refresh failed:', error);
+        });
+      }
+    }, 30_000);
 
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
 
     return () => {
       alive = false;
+      feedMountedRef.current = false;
+      feedRefreshSequenceRef.current++;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      window.clearInterval(pollTimer);
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
-      void supabase.removeChannel(channel);
     };
   }, [refreshMostPlayed]);
 
