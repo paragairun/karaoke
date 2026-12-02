@@ -304,6 +304,8 @@ const Sing = () => {
   const timeSyncRafRef = useRef<number | null>(null);
   const separationStartedAtRef = useRef<number | null>(null);
   const separationTriggeredRef = useRef<string | null>(null);
+  // Prevent the normal loader from racing the cache handoff on the first render.
+  const cachedHandoffTrackIdRef = useRef<string | null>(null);
   const vocalAnalysisTriggeredRef = useRef<string | null>(null);
   const perTrackResetRef = useRef<string | null>(null);
   const lastCheckpointAtSecondsRef = useRef(0);
@@ -603,6 +605,7 @@ const Sing = () => {
     try {
       const cached = JSON.parse(stored);
       if (cached?.trackId === track.id && cached?.instrumentalUrl && cached?.vocalsUrl) {
+        cachedHandoffTrackIdRef.current = track.id;
         adoptCachedSeparation({
           instrumentalUrl: cached.instrumentalUrl,
           vocalsUrl: cached.vocalsUrl,
@@ -634,6 +637,7 @@ const Sing = () => {
   // ── Load separation from cache ──────────────────────────────────────────────
   useEffect(() => {
     if (isTestPlayerMode || !track?.audioUrl || separatedAudio || isLoadingFromCache) return;
+    if (cachedHandoffTrackIdRef.current === track.id) return;
     if (separationTriggeredRef.current === track.audioUrl) return;
     separationTriggeredRef.current = track.audioUrl;
     loadFromCache(track.audioUrl, 'fast', track.id, {
