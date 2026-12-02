@@ -287,10 +287,10 @@ const Index = () => {
 
     // Preserve known Ready states for songs already on screen. Only ask the
     // edge function about newly entering cards, not all 24 cards every poll.
-    const knownReady = new Map(
+    const knownReady = new Map<string, boolean>(
       feedRef.current
         .filter(track => track.ready !== undefined)
-        .map(track => [track.trackId, track.ready]),
+        .map(track => [track.trackId, track.ready as boolean] as const),
     );
     const nextTracks = latestTracks.map(track => (
       knownReady.has(track.trackId)
