@@ -35,6 +35,7 @@ export interface AttemptTrack {
   title: string;
   artist: string;
   album?: string;
+  thumbnail?: string;
   source?: string;
   durationSeconds?: number | null;
   ready?: boolean;
@@ -110,7 +111,7 @@ export function startSongAttempt(
     data: {
       track: {
         id: track.id, title: track.title, artist: track.artist, album: track.album,
-        source: track.source, durationSeconds: track.durationSeconds ?? null,
+        thumbnail: track.thumbnail, source: track.source, durationSeconds: track.durationSeconds ?? null,
       },
       wasReady: !!track.ready,
       isAlt: !!info.isAlt,
