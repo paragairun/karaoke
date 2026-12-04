@@ -11,11 +11,10 @@ import {
 
 const row = (over: Partial<Record<string, string | null>> = {}) => ({
   track_id: 'a',
-  song_title: 'Tum Hi Ho',
-  song_artist: 'Arijit Singh',
+  title: 'Tum Hi Ho',
+  artist: 'Arijit Singh',
   thumbnail_url: 'https://art/a.jpg',
-  track_source: 'saavn',
-  track_language: 'hindi',
+  source: 'saavn',
   ...over,
 }) as never;
 
@@ -56,8 +55,8 @@ function client(opts: {
 // ─── Ranking ──────────────────────────────────────────────────────────────────
 
 describe('rankRows', () => {
-  it('counts a track once per time it was sung', () => {
-    const ranked = rankRows([row(), row(), row({ track_id: 'b', song_title: 'Kesariya' })]);
+  it('counts a track once per recorded click', () => {
+    const ranked = rankRows([row(), row(), row({ track_id: 'b', title: 'Kesariya' })]);
 
     expect(ranked).toHaveLength(2);
     expect(ranked[0]).toMatchObject({ trackId: 'a', plays: 2 });
@@ -68,8 +67,8 @@ describe('rankRows', () => {
     // Without a tiebreak the order depends on whichever row Postgres returned
     // first, and the home page would reorder itself on every visit.
     const ranked = rankRows([
-      row({ track_id: 'z', song_title: 'Zinda' }),
-      row({ track_id: 'm', song_title: 'Malang' }),
+      row({ track_id: 'z', title: 'Zinda' }),
+      row({ track_id: 'm', title: 'Malang' }),
     ]);
 
     expect(ranked.map(t => t.title)).toEqual(['Malang', 'Zinda']);
@@ -95,12 +94,12 @@ describe('rankRows', () => {
   });
 
   it('fills a missing artist the same way', () => {
-    const ranked = rankRows([row({ song_artist: null }), row({ song_artist: 'Arijit Singh' })]);
+    const ranked = rankRows([row({ artist: null }), row({ artist: 'Arijit Singh' })]);
     expect(ranked[0].artist).toBe('Arijit Singh');
   });
 
   it('names an untitled song rather than showing a blank card', () => {
-    expect(rankRows([row({ song_title: null })])[0].title).toBe('Unknown song');
+    expect(rankRows([row({ title: null })])[0].title).toBe('Unknown song');
   });
 
   it('honours the limit', () => {
@@ -118,7 +117,7 @@ describe('rankRows', () => {
 describe('fetchMostPlayed', () => {
   it('prefers the RPC, which counts in Postgres against an index', async () => {
     const result = await fetchMostPlayed(client({
-      rpc: { data: [{ track_id: 'a', song_title: 'Tum Hi Ho', song_artist: 'Arijit Singh', plays: 42 }] },
+      rpc: { data: [{ track_id: 'a', title: 'Tum Hi Ho', artist: 'Arijit Singh', plays: 42 }] },
     }));
 
     expect(result.via).toBe('rpc');
@@ -158,19 +157,19 @@ describe('fetchMostPlayed', () => {
   });
 
   it('reads only the columns it needs, newest first, bounded', async () => {
-    // This runs on a phone on mobile data. An unbounded select on scores
+    // This runs on a phone on mobile data. An unbounded select on song attempts
     // would be the most expensive thing on the home page.
     const capture: { limit?: number; columns?: string; order?: string } = {};
     await fetchMostPlayed(client({ rpc: { error: {} }, rows: { data: [] }, capture }));
 
     expect(capture.limit).toBe(RECENT_ROW_LIMIT);
-    expect(capture.order).toBe('created_at');
+    expect(capture.order).toBe('clicked_at');
     expect(capture.columns).not.toContain('*');
     expect(capture.columns).toContain('track_id');
-    expect(capture.columns).not.toContain('user_id');
+    expect(capture.columns).not.toContain('visitor_id');
   });
 
-  it('returns an empty feed rather than throwing when scores cannot be read', async () => {
+  it('returns an empty feed rather than throwing when song attempts cannot be read', async () => {
     // An RLS denial, or offline. The home page shows its empty state; this is
     // a feed, not something worth an error dialog.
     const result = await fetchMostPlayed(client({
