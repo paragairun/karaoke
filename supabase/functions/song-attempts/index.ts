@@ -109,6 +109,7 @@ export function clickRow(id: string, visitorId: string, data: Row, userId: strin
     title: str(track.title, 300),
     artist: str(track.artist, 300),
     album: str(track.album, 300),
+    thumbnail_url: str(track.thumbnail, 1000),
     source: typeof track.source === "string" && SOURCES.has(track.source) ? track.source : null,
     duration_seconds: int(track.durationSeconds, 0, 6 * 3600),
     was_ready: bool(data.wasReady),

@@ -3,7 +3,6 @@ import {
   rankRows,
   fetchMostPlayed,
   MOST_PLAYED_LIMIT,
-  RECENT_ROW_LIMIT,
   type MostPlayedClient,
 } from './mostPlayed';
 
@@ -11,11 +10,10 @@ import {
 
 const row = (over: Partial<Record<string, string | null>> = {}) => ({
   track_id: 'a',
-  song_title: 'Tum Hi Ho',
-  song_artist: 'Arijit Singh',
+  title: 'Tum Hi Ho',
+  artist: 'Arijit Singh',
   thumbnail_url: 'https://art/a.jpg',
-  track_source: 'saavn',
-  track_language: 'hindi',
+  source: 'saavn',
   ...over,
 }) as never;
 
@@ -56,8 +54,8 @@ function client(opts: {
 // ─── Ranking ──────────────────────────────────────────────────────────────────
 
 describe('rankRows', () => {
-  it('counts a track once per time it was sung', () => {
-    const ranked = rankRows([row(), row(), row({ track_id: 'b', song_title: 'Kesariya' })]);
+  it('counts a track once per recorded click', () => {
+    const ranked = rankRows([row(), row(), row({ track_id: 'b', title: 'Kesariya' })]);
 
     expect(ranked).toHaveLength(2);
     expect(ranked[0]).toMatchObject({ trackId: 'a', plays: 2 });
@@ -68,8 +66,8 @@ describe('rankRows', () => {
     // Without a tiebreak the order depends on whichever row Postgres returned
     // first, and the home page would reorder itself on every visit.
     const ranked = rankRows([
-      row({ track_id: 'z', song_title: 'Zinda' }),
-      row({ track_id: 'm', song_title: 'Malang' }),
+      row({ track_id: 'z', title: 'Zinda' }),
+      row({ track_id: 'm', title: 'Malang' }),
     ]);
 
     expect(ranked.map(t => t.title)).toEqual(['Malang', 'Zinda']);
@@ -95,12 +93,12 @@ describe('rankRows', () => {
   });
 
   it('fills a missing artist the same way', () => {
-    const ranked = rankRows([row({ song_artist: null }), row({ song_artist: 'Arijit Singh' })]);
+    const ranked = rankRows([row({ artist: null }), row({ artist: 'Arijit Singh' })]);
     expect(ranked[0].artist).toBe('Arijit Singh');
   });
 
   it('names an untitled song rather than showing a blank card', () => {
-    expect(rankRows([row({ song_title: null })])[0].title).toBe('Unknown song');
+    expect(rankRows([row({ title: null })])[0].title).toBe('Unknown song');
   });
 
   it('honours the limit', () => {
@@ -116,82 +114,33 @@ describe('rankRows', () => {
 // ─── Fetching ─────────────────────────────────────────────────────────────────
 
 describe('fetchMostPlayed', () => {
-  it('prefers the RPC, which counts in Postgres against an index', async () => {
-    const result = await fetchMostPlayed(client({
-      rpc: { data: [{ track_id: 'a', song_title: 'Tum Hi Ho', song_artist: 'Arijit Singh', plays: 42 }] },
-    }));
+  it('uses the database RPC, which aggregates song_attempts clicks privately', async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: [{ track_id: 'a', song_title: 'Tum Hi Ho', song_artist: 'Arijit Singh', plays: 42 }],
+      error: null,
+    });
+    const result = await fetchMostPlayed({ rpc } as unknown as MostPlayedClient);
 
+    expect(rpc).toHaveBeenCalledWith('most_played_tracks', { row_limit: MOST_PLAYED_LIMIT });
     expect(result.via).toBe('rpc');
     expect(result.tracks[0]).toMatchObject({ trackId: 'a', plays: 42 });
   });
 
-  it('falls back to recent rows when the RPC does not exist yet', async () => {
-    // Expected until the migration is applied. The feature has to work before
-    // then, or it cannot ship without a hand-applied database change.
-    const result = await fetchMostPlayed(client({
-      rpc: { error: { message: 'function most_played_tracks does not exist' } },
-      rows: { data: [row(), row()] },
-    }));
-
-    expect(result.via).toBe('recent-rows');
-    expect(result.tracks[0].plays).toBe(2);
-  });
-
-  it('falls back when the RPC throws rather than returning an error', async () => {
-    const result = await fetchMostPlayed(client({
-      rpc: () => { throw new Error('network'); },
-      rows: { data: [row()] },
-    }));
-
-    expect(result.via).toBe('recent-rows');
-  });
-
-  it('falls back when the RPC answers with nothing', async () => {
-    // An empty result is not an answer: a platform with plays in it should
-    // not show an empty feed because the function returned [].
-    const result = await fetchMostPlayed(client({
-      rpc: { data: [] },
-      rows: { data: [row()] },
-    }));
-
-    expect(result.via).toBe('recent-rows');
-  });
-
-  it('reads only the columns it needs, newest first, bounded', async () => {
-    // This runs on a phone on mobile data. An unbounded select on scores
-    // would be the most expensive thing on the home page.
-    const capture: { limit?: number; columns?: string; order?: string } = {};
-    await fetchMostPlayed(client({ rpc: { error: {} }, rows: { data: [] }, capture }));
-
-    expect(capture.limit).toBe(RECENT_ROW_LIMIT);
-    expect(capture.order).toBe('created_at');
-    expect(capture.columns).not.toContain('*');
-    expect(capture.columns).toContain('track_id');
-    expect(capture.columns).not.toContain('user_id');
-  });
-
-  it('returns an empty feed rather than throwing when scores cannot be read', async () => {
-    // An RLS denial, or offline. The home page shows its empty state; this is
-    // a feed, not something worth an error dialog.
-    const result = await fetchMostPlayed(client({
-      rpc: { error: {} },
-      rows: { error: { message: 'permission denied' } },
-    }));
-
+  it('returns an empty feed when the RPC is unavailable without exposing private attempt rows', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: 'function unavailable' } });
+    const result = await fetchMostPlayed({ rpc } as unknown as MostPlayedClient);
     expect(result).toEqual({ tracks: [], via: 'none' });
   });
 
-  it('reports "none" when nobody has sung anything yet', async () => {
-    const result = await fetchMostPlayed(client({ rpc: { error: {} }, rows: { data: [] } }));
-    expect(result.via).toBe('none');
+  it('returns an empty feed when the RPC throws', async () => {
+    const rpc = vi.fn().mockRejectedValue(new Error('network'));
+    const result = await fetchMostPlayed({ rpc } as unknown as MostPlayedClient);
+    expect(result).toEqual({ tracks: [], via: 'none' });
   });
 
-  it('asks for as many as the feed shows', async () => {
+  it('returns an empty feed when there are no clicks yet', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: [], error: null });
-    const c = { ...client({ rows: { data: [] } }), rpc } as MostPlayedClient;
-
-    await fetchMostPlayed(c);
-
-    expect(rpc).toHaveBeenCalledWith('most_played_tracks', { row_limit: MOST_PLAYED_LIMIT });
+    const result = await fetchMostPlayed({ rpc } as unknown as MostPlayedClient);
+    expect(result).toEqual({ tracks: [], via: 'none' });
   });
 });

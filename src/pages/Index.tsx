@@ -506,6 +506,7 @@ const Index = () => {
       title: track.title,
       artist: track.artist,
       album: track.album,
+      thumbnail: track.thumbnail,
       source: track.source,
       durationSeconds: parseDurationToSeconds(track.duration) ?? null,
       ready: track.ready,
