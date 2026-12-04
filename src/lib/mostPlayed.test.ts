@@ -117,7 +117,7 @@ describe('rankRows', () => {
 describe('fetchMostPlayed', () => {
   it('prefers the RPC, which counts in Postgres against an index', async () => {
     const result = await fetchMostPlayed(client({
-      rpc: { data: [{ track_id: 'a', title: 'Tum Hi Ho', artist: 'Arijit Singh', plays: 42 }] },
+      rpc: { data: [{ track_id: 'a', song_title: 'Tum Hi Ho', song_artist: 'Arijit Singh', plays: 42 }] },
     }));
 
     expect(result.via).toBe('rpc');
