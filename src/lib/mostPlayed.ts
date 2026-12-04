@@ -100,7 +100,7 @@ export interface MostPlayedClient {
  * Pure, and the part worth testing: ties, missing titles, rows whose track_id
  * is absent, and picking the best available artwork across a track's rows.
  */
-export function rankRows(rows: AttemptRow[], limit = MOST_PLAYED_LIMIT): MostPlayedTrack[] {
+export function rankRows(rows: Array<{ track_id: string | null; title: string | null; artist: string | null; thumbnail_url: string | null; source: string | null }>, limit = MOST_PLAYED_LIMIT): MostPlayedTrack[] {
   const byTrack = new Map<string, MostPlayedTrack>();
 
   for (const row of rows) {
@@ -155,54 +155,27 @@ function fromRpcRow(row: Record<string, unknown>): MostPlayedTrack | null {
 
 export interface MostPlayedResult {
   tracks: MostPlayedTrack[];
-  /** Which path produced them, for the console and for tests. */
-  via: 'rpc' | 'recent-rows' | 'none';
+  via: 'rpc' | 'none';
 }
 
-/**
- * The platform's most-sung tracks.
- *
- * Never throws and never returns undefined: a failure comes back as an empty
- * list, and the caller shows its empty state rather than an error. This is a
- * home page feed, not something worth interrupting anyone over.
- */
+/** The database RPC is the only read path: song_attempts is intentionally
+ * private under RLS and must never be queried directly by anonymous clients. */
 export async function fetchMostPlayed(
   client: MostPlayedClient,
   limit = MOST_PLAYED_LIMIT,
 ): Promise<MostPlayedResult> {
-  // Preferred: Postgres does the grouping, against an index.
   try {
     const { data, error } = await client.rpc('most_played_tracks', { row_limit: limit });
-    if (!error && Array.isArray(data) && data.length > 0) {
-      const tracks = data
-        .map(row => fromRpcRow(row as Record<string, unknown>))
-        .filter((t): t is MostPlayedTrack => t !== null);
-      if (tracks.length > 0) return { tracks, via: 'rpc' };
-    }
-    if (error) {
-      // Expected until the migration is applied: the function does not exist.
-      console.info('[mostPlayed] RPC unavailable, aggregating recent rows instead:', error);
-    }
-  } catch (e) {
-    console.info('[mostPlayed] RPC threw, aggregating recent rows instead:', e);
-  }
-
-  // Fallback: group recent rows here. Bounded, and narrow in its columns.
-  try {
-    const { data, error } = await client
-      .from('song_attempts')
-      .select(ATTEMPT_COLUMNS)
-      .order('clicked_at', { ascending: false })
-      .limit(RECENT_ROW_LIMIT);
-
-    if (error) {
-      console.warn('[mostPlayed] Could not read song attempts:', error);
+    if (error || !Array.isArray(data)) {
+      console.warn('[mostPlayed] Could not load click ranking:', error);
       return { tracks: [], via: 'none' };
     }
-    const tracks = rankRows(data ?? [], limit);
-    return { tracks, via: tracks.length > 0 ? 'recent-rows' : 'none' };
-  } catch (e) {
-    console.warn('[mostPlayed] Could not read song attempts:', e);
+    const tracks = data
+      .map(row => fromRpcRow(row as Record<string, unknown>))
+      .filter((track): track is MostPlayedTrack => track !== null);
+    return { tracks, via: tracks.length ? 'rpc' : 'none' };
+  } catch (error) {
+    console.warn('[mostPlayed] Could not load click ranking:', error);
     return { tracks: [], via: 'none' };
   }
 }
