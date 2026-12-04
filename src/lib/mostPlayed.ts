@@ -143,10 +143,10 @@ function fromRpcRow(row: Record<string, unknown>): MostPlayedTrack | null {
   const plays = Number(row.plays ?? row.play_count ?? 0);
   return {
     trackId: id,
-    title: typeof row.title === 'string' ? row.title : 'Unknown song',
-    artist: typeof row.artist === 'string' ? row.artist : '',
+    title: typeof row.song_title === 'string' ? row.song_title : 'Unknown song',
+    artist: typeof row.song_artist === 'string' ? row.song_artist : '',
     thumbnail: typeof row.thumbnail_url === 'string' ? row.thumbnail_url : '',
-    source: typeof row.source === 'string' ? row.source : undefined,
+    source: typeof row.track_source === 'string' ? row.track_source : undefined,
     plays: Number.isFinite(plays) ? plays : 0,
   };
 }
