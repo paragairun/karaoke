@@ -246,6 +246,8 @@ const Index = () => {
   const lastSearchRef = useRef('');
   const pendingConfirmLeaveRef = useRef<(() => void) | null>(null);
   const feedRef = useRef<MostPlayedTrack[]>([]);
+  const artworkLookupRef = useRef(new Set<string>());
+  const artworkCacheRef = useRef(new Map<string, string>());
   const feedMountedRef = useRef(false);
   const feedRefreshSequenceRef = useRef(0);
 
@@ -292,14 +294,58 @@ const Index = () => {
         .filter(track => track.ready !== undefined)
         .map(track => [track.trackId, track.ready as boolean] as const),
     );
-    const nextTracks = latestTracks.map(track => (
-      knownReady.has(track.trackId)
-        ? { ...track, ready: knownReady.get(track.trackId) }
-        : track
-    ));
+    const nextTracks = latestTracks.map(track => ({
+      ...track,
+      thumbnail: track.thumbnail || artworkCacheRef.current.get(track.trackId) || '',
+      ...(knownReady.has(track.trackId) ? { ready: knownReady.get(track.trackId) } : {}),
+    }));
     feedRef.current = nextTracks;
     setFeed(nextTracks);
     console.log(`[Index] Feed refreshed: ${nextTracks.length} tracks via ${via}`);
+
+    // Older click rows predate thumbnail_url. Recover missing artwork once
+    // from the existing catalogue search and retain it across 30s feed polls.
+    const artworkCandidates = nextTracks.filter(track =>
+      !track.thumbnail && !artworkLookupRef.current.has(track.trackId)
+    );
+    artworkCandidates.forEach(track => artworkLookupRef.current.add(track.trackId));
+    let artworkCursor = 0;
+    const resolveArtworkWorker = async () => {
+      while (artworkCursor < artworkCandidates.length) {
+        const candidate = artworkCandidates[artworkCursor++];
+        try {
+          const query = [candidate.title, candidate.artist].filter(Boolean).join(' ');
+          const { data, error } = await supabase.functions.invoke('search-music', {
+            body: { query, tier: candidate.source === 'gaana' ? 'gaana' : 'jiosaavn' },
+          });
+          if (error || !Array.isArray(data?.tracks)) continue;
+          const normalizeArtworkText = (value: string) =>
+            cleanTitle(value).toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+          const title = normalizeArtworkText(candidate.title);
+          const artist = normalizeArtworkText(candidate.artist);
+          const match = (data.tracks as Track[]).find(result =>
+            normalizeArtworkText(result.title) === title &&
+            (!artist || normalizeArtworkText(result.artist) === artist) &&
+            typeof result.thumbnail === 'string' && result.thumbnail.length > 0
+          ) ?? (data.tracks as Track[]).find(result =>
+            normalizeArtworkText(result.title) === title &&
+            typeof result.thumbnail === 'string' && result.thumbnail.length > 0
+          );
+          if (!match?.thumbnail || !feedMountedRef.current) continue;
+          artworkCacheRef.current.set(candidate.trackId, match.thumbnail);
+          const patched = feedRef.current.map(track =>
+            track.trackId === candidate.trackId
+              ? { ...track, thumbnail: match.thumbnail }
+              : track
+          );
+          feedRef.current = patched;
+          setFeed(patched);
+        } catch (error) {
+          console.warn('[Index] Most Played artwork lookup failed:', error);
+        }
+      }
+    };
+    void Promise.all([resolveArtworkWorker(), resolveArtworkWorker()]);
 
     const newTrackIds = nextTracks
       .filter(track => !knownReady.has(track.trackId))
