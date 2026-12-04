@@ -1,124 +1,39 @@
-// =============================================================================
-// mostPlayed.ts — what the platform actually sings
-// =============================================================================
-// CHANGELOG
-// v1 — NEW. Replaces the home page's "Trending" row.
-//
-// WHY THIS REPLACES TRENDING
-// --------------------------
-// The old Trending row was not trending anything. It picked three search
-// queries at random from a hardcoded list ("top hindi songs <year>", "latest
-// arijit singh songs"), ran them against JioSaavn and Gaana, sorted whatever
-// came back by the CATALOGUE's play count, and showed four titles as chips.
-// So it reflected what those catalogues are promoting, shuffled, and not one
-// thing about this platform or the people on it.
-//
-// This reads the song_attempts table instead: every row is somebody who actually
-// sang a song here. Most played means most sung, which is the only
-// interpretation the data supports.
-//
-// TWO WAYS TO GET IT, AND WHY
-// ---------------------------
-// Grouping and counting belongs in Postgres, so the preferred path is an RPC
-// (see the matching migration) that aggregates server-side against an index
-// and returns a handful of rows.
-//
-// But a migration has to be applied by hand, and nothing should wait on that,
-// so there is a fallback: pull the most recent rows and group them in
-// JavaScript. It is bounded (RECENT_ROW_LIMIT), it only reads the columns it
-// needs, and it answers a slightly different question — most sung LATELY
-// rather than ever — which for a home page is arguably the better one.
-//
-// The fallback is not a workaround to leave in place. It is what makes the
-// feature shippable before the SQL lands, and it keeps working if the RPC is
-// ever dropped.
-// =============================================================================
+// Most Played is ranked from persisted song_attempts click rows.
 
 export interface MostPlayedTrack {
-  /** The track id the Sing route takes. */
   trackId: string;
   title: string;
   artist: string;
   thumbnail: string;
-  /** Which catalogue it came from, when the score row recorded it. */
   source?: string;
   language?: string;
-  /** How many times it has been sung here. */
   plays: number;
-  /** Both separated stems are already available, so playback starts immediately. */
   ready?: boolean;
 }
 
-/** How many cards the home feed wants. */
 export const MOST_PLAYED_LIMIT = 24;
 
-/**
- * Rows the fallback reads before grouping.
- *
- * Enough that the counts mean something, small enough to stay a single quick
- * query on a phone. Without the RPC this is necessarily "most sung recently"
- * rather than all-time.
- */
-export const RECENT_ROW_LIMIT = 1000;
-
-/** The columns the fallback needs. Narrow on purpose — this runs on a phone. */
-const ATTEMPT_COLUMNS = 'track_id, title, artist, thumbnail_url, source';
-
-interface AttemptRow {
+type ClickRow = {
   track_id: string | null;
   title: string | null;
   artist: string | null;
   thumbnail_url: string | null;
   source: string | null;
-}
+};
 
-/**
- * The slice of the Supabase client this module uses.
- *
- * Injected so the aggregation can be tested without a network, a database, or
- * a signed-in user.
- */
-export interface MostPlayedClient {
-  rpc(
-    name: string,
-    args: Record<string, unknown>,
-  ): Promise<{ data: unknown; error: unknown }>;
-  from(table: string): {
-    select(columns: string): {
-      order(column: string, opts: { ascending: boolean }): {
-        limit(n: number): Promise<{ data: AttemptRow[] | null; error: unknown }>;
-      };
-    };
-  };
-}
-
-// ─── Aggregation ─────────────────────────────────────────────────────────────
-
-/**
- * Groups click rows into a ranked list of tracks.
- *
- * Pure, and the part worth testing: ties, missing titles, rows whose track_id
- * is absent, and picking the best available artwork across a track's rows.
- */
-export function rankRows(rows: Array<{ track_id: string | null; title: string | null; artist: string | null; thumbnail_url: string | null; source: string | null }>, limit = MOST_PLAYED_LIMIT): MostPlayedTrack[] {
+/** Pure aggregation used by tests and any future trusted server fallback. */
+export function rankRows(rows: ClickRow[], limit = MOST_PLAYED_LIMIT): MostPlayedTrack[] {
   const byTrack = new Map<string, MostPlayedTrack>();
-
   for (const row of rows) {
     const id = row?.track_id;
-    // A score with no track id cannot be turned into a card that opens
-    // anything, so it is not a result — it would render as a dead tile.
     if (!id) continue;
-
     const existing = byTrack.get(id);
     if (existing) {
       existing.plays++;
-      // Later rows fill gaps the first row left: the same track can be
-      // recorded with artwork on one play and without on another.
       if (!existing.thumbnail && row.thumbnail_url) existing.thumbnail = row.thumbnail_url;
       if (!existing.artist && row.artist) existing.artist = row.artist;
       continue;
     }
-
     byTrack.set(id, {
       trackId: id,
       title: row.title ?? 'Unknown song',
@@ -128,15 +43,11 @@ export function rankRows(rows: Array<{ track_id: string | null; title: string | 
       plays: 1,
     });
   }
-
   return [...byTrack.values()]
-    // Play count first; title as the tiebreak, so the order is stable rather
-    // than depending on whichever row the database happened to return first.
     .sort((a, b) => b.plays - a.plays || a.title.localeCompare(b.title))
     .slice(0, limit);
 }
 
-/** Shapes a row from the RPC, which already did the counting. */
 function fromRpcRow(row: Record<string, unknown>): MostPlayedTrack | null {
   const id = typeof row?.track_id === 'string' ? row.track_id : null;
   if (!id) return null;
@@ -151,15 +62,19 @@ function fromRpcRow(row: Record<string, unknown>): MostPlayedTrack | null {
   };
 }
 
-// ─── Fetching ────────────────────────────────────────────────────────────────
+export interface MostPlayedClient {
+  rpc(name: string, args: Record<string, unknown>): Promise<{ data: unknown; error: unknown }>;
+}
 
 export interface MostPlayedResult {
   tracks: MostPlayedTrack[];
   via: 'rpc' | 'none';
 }
 
-/** The database RPC is the only read path: song_attempts is intentionally
- * private under RLS and must never be queried directly by anonymous clients. */
+/**
+ * song_attempts is intentionally private under RLS. The SECURITY DEFINER RPC
+ * returns only aggregate track metadata/counts, never visitor or user data.
+ */
 export async function fetchMostPlayed(
   client: MostPlayedClient,
   limit = MOST_PLAYED_LIMIT,
