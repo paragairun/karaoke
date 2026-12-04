@@ -762,7 +762,10 @@ const Sing = () => {
     };
   }, [separatedAudio?.vocalsUrl]);
   useEffect(() => {
-    if (!track?.audioUrl) return;
+    // Ready Most Played tracks arrive with cached separated URLs and no
+    // catalogue audioUrl. The instrumental URL is sufficient to create the
+    // player; requiring audioUrl here leaves the Play button permanently disabled.
+    if (!track || (!track.audioUrl && !separatedAudio?.instrumentalUrl)) return;
     let isMounted = true;
 
     if (!separatedAudio) setIsPlayerReady(false);
