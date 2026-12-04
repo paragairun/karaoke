@@ -13,7 +13,7 @@
 // So it reflected what those catalogues are promoting, shuffled, and not one
 // thing about this platform or the people on it.
 //
-// This reads the scores table instead: every row is somebody who actually
+// This reads the song_attempts table instead: every row is somebody who actually
 // sang a song here. Most played means most sung, which is the only
 // interpretation the data supports.
 //
@@ -62,15 +62,14 @@ export const MOST_PLAYED_LIMIT = 24;
 export const RECENT_ROW_LIMIT = 1000;
 
 /** The columns the fallback needs. Narrow on purpose — this runs on a phone. */
-const SCORE_COLUMNS = 'track_id, song_title, song_artist, thumbnail_url, track_source, track_language';
+const ATTEMPT_COLUMNS = 'track_id, title, artist, thumbnail_url, source';
 
-interface ScoreRow {
+interface AttemptRow {
   track_id: string | null;
-  song_title: string | null;
-  song_artist: string | null;
+  title: string | null;
+  artist: string | null;
   thumbnail_url: string | null;
-  track_source: string | null;
-  track_language: string | null;
+  source: string | null;
 }
 
 /**
@@ -87,7 +86,7 @@ export interface MostPlayedClient {
   from(table: string): {
     select(columns: string): {
       order(column: string, opts: { ascending: boolean }): {
-        limit(n: number): Promise<{ data: ScoreRow[] | null; error: unknown }>;
+        limit(n: number): Promise<{ data: AttemptRow[] | null; error: unknown }>;
       };
     };
   };
@@ -96,12 +95,12 @@ export interface MostPlayedClient {
 // ─── Aggregation ─────────────────────────────────────────────────────────────
 
 /**
- * Groups score rows into a ranked list of tracks.
+ * Groups click rows into a ranked list of tracks.
  *
  * Pure, and the part worth testing: ties, missing titles, rows whose track_id
  * is absent, and picking the best available artwork across a track's rows.
  */
-export function rankRows(rows: ScoreRow[], limit = MOST_PLAYED_LIMIT): MostPlayedTrack[] {
+export function rankRows(rows: AttemptRow[], limit = MOST_PLAYED_LIMIT): MostPlayedTrack[] {
   const byTrack = new Map<string, MostPlayedTrack>();
 
   for (const row of rows) {
@@ -116,17 +115,16 @@ export function rankRows(rows: ScoreRow[], limit = MOST_PLAYED_LIMIT): MostPlaye
       // Later rows fill gaps the first row left: the same track can be
       // recorded with artwork on one play and without on another.
       if (!existing.thumbnail && row.thumbnail_url) existing.thumbnail = row.thumbnail_url;
-      if (!existing.artist && row.song_artist) existing.artist = row.song_artist;
+      if (!existing.artist && row.artist) existing.artist = row.artist;
       continue;
     }
 
     byTrack.set(id, {
       trackId: id,
-      title: row.song_title ?? 'Unknown song',
-      artist: row.song_artist ?? '',
+      title: row.title ?? 'Unknown song',
+      artist: row.artist ?? '',
       thumbnail: row.thumbnail_url ?? '',
-      source: row.track_source ?? undefined,
-      language: row.track_language ?? undefined,
+      source: row.source ?? undefined,
       plays: 1,
     });
   }
@@ -145,11 +143,10 @@ function fromRpcRow(row: Record<string, unknown>): MostPlayedTrack | null {
   const plays = Number(row.plays ?? row.play_count ?? 0);
   return {
     trackId: id,
-    title: typeof row.song_title === 'string' ? row.song_title : 'Unknown song',
-    artist: typeof row.song_artist === 'string' ? row.song_artist : '',
+    title: typeof row.title === 'string' ? row.title : 'Unknown song',
+    artist: typeof row.artist === 'string' ? row.artist : '',
     thumbnail: typeof row.thumbnail_url === 'string' ? row.thumbnail_url : '',
-    source: typeof row.track_source === 'string' ? row.track_source : undefined,
-    language: typeof row.track_language === 'string' ? row.track_language : undefined,
+    source: typeof row.source === 'string' ? row.source : undefined,
     plays: Number.isFinite(plays) ? plays : 0,
   };
 }
@@ -193,19 +190,19 @@ export async function fetchMostPlayed(
   // Fallback: group recent rows here. Bounded, and narrow in its columns.
   try {
     const { data, error } = await client
-      .from('scores')
-      .select(SCORE_COLUMNS)
-      .order('created_at', { ascending: false })
+      .from('song_attempts')
+      .select(ATTEMPT_COLUMNS)
+      .order('clicked_at', { ascending: false })
       .limit(RECENT_ROW_LIMIT);
 
     if (error) {
-      console.warn('[mostPlayed] Could not read scores:', error);
+      console.warn('[mostPlayed] Could not read song attempts:', error);
       return { tracks: [], via: 'none' };
     }
     const tracks = rankRows(data ?? [], limit);
     return { tracks, via: tracks.length > 0 ? 'recent-rows' : 'none' };
   } catch (e) {
-    console.warn('[mostPlayed] Could not read scores:', e);
+    console.warn('[mostPlayed] Could not read song attempts:', e);
     return { tracks: [], via: 'none' };
   }
 }
