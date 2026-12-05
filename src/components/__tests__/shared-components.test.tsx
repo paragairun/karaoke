@@ -6,7 +6,7 @@ import { PartyLeaderboard } from "@/components/PartyLeaderboard";
 import { AudioDebugOverlay } from "@/components/karaoke/AudioDebugOverlay";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
 
-describe("shared application components", () => {\n  it("accounts for every non-library application component", () => {\n    const discovered = Object.keys(import.meta.glob("../**/*.tsx"))\n      .filter((path) => !path.includes("/ui/") && !path.includes("/__tests__/"))\n      .map((path) => path.split("/").pop()!)\n      .sort();\n    expect(discovered).toEqual(["AuthCallbackGate.tsx", "AudioDebugOverlay.tsx", "CastControl.tsx", "PartyLeaderboard.tsx", "SeparationWaitScreen.tsx", "VocalsIcon.tsx"].sort());\n  });
+describe("shared application components", () => {\n  it("accounts for every non-library application component", () => {\n    const discovered = Object.keys(import.meta.glob("../**/*.tsx"))\n      .filter((path) => !path.includes("/ui/") && !path.includes("/__tests__/") && !path.endsWith(".test.tsx"))\n      .map((path) => path.split("/").pop()!)\n      .sort();\n    expect(discovered).toEqual(["AuthCallbackGate.tsx", "AudioDebugOverlay.tsx", "CastControl.tsx", "PartyLeaderboard.tsx", "SeparationWaitScreen.tsx", "VocalsIcon.tsx"].sort());\n  });
   it("PartyLeaderboard renders its loading state for a new stage", () => {
     const html = renderToString(<PartyLeaderboard stageId="stage-test" />);
     expect(html).toContain("animate-pulse");
