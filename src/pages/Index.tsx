@@ -716,7 +716,7 @@ const Index = () => {
         <Link to="/" className="flex items-center gap-2">
           <img src="/app-icon.png" alt="KaraokeParty" className="w-8 h-8 rounded-lg" />
           {/* Text hidden below 360px (the logo stays) so the header fits the narrowest phones. */}
-          <span className="text-base font-semibold max-[359px]:hidden">KaraokeParty</span>
+          <span className="text-base font-semibold max-[359px]:hidden">KaraokeParty.in</span>
         </Link>
         <div className="flex items-center gap-1">
           {/* Plain <a>, not React Router's <Link>: /blog/ is a set of static
