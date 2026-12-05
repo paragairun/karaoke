@@ -30,14 +30,14 @@ afterEach(() => {
   if (root) act(() => root.unmount());
   host?.remove();
   document.documentElement.classList.remove("dark");
-  vi.restoreAllMocks();
+  vi.restoreAllMocks();\n  delete (window as any).matchMedia;\n  delete (navigator as any).wakeLock;
 });
 
 describe("browser utility hooks", () => {
   it("useIsMobile follows the viewport breakpoint and removes its listener", async () => {
     let listener: (() => void) | undefined;
     const remove = vi.fn();
-    vi.spyOn(window, "matchMedia").mockReturnValue({
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: vi.fn().mockReturnValue({
       matches: true, media: "(max-width: 767px)", onchange: null,
       addEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => { listener = cb as () => void; },
       removeEventListener: remove, addListener: vi.fn(), removeListener: vi.fn(),
@@ -56,7 +56,7 @@ describe("browser utility hooks", () => {
 
   it("ThemeProvider persists an explicit choice and stops following OS changes", async () => {
     let systemChange: ((event: MediaQueryListEvent) => void) | undefined;
-    vi.spyOn(window, "matchMedia").mockReturnValue({
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: vi.fn().mockReturnValue({
       matches: false, media: "(prefers-color-scheme: dark)", onchange: null,
       addEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => { systemChange = cb as (event: MediaQueryListEvent) => void; },
       removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
