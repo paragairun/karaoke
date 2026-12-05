@@ -1,4 +1,5 @@
 import { patchFor, clickRow } from "./index.ts";
+import { handler } from "./index.ts";
 
 function eq(actual: unknown, expected: unknown, label: string) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(label + ": expected " + JSON.stringify(expected) + ", got " + JSON.stringify(actual));
@@ -34,4 +35,20 @@ Deno.test("song attempt click rows validate and normalize incoming metadata", ()
   eq(result.was_ready, true, "ready flag");
   eq(result.result_position, 2, "result position");
   eq(clickRow(id, visitor, { track: { id: "../bad" } }, null, now), null, "path-like ID rejected");
+});
+
+
+Deno.test("song-attempts handler validates method, JSON and visitor identifiers", async () => {
+  const options = await handler(new Request("https://edge.test/attempt", { method: "OPTIONS" }));
+  eq(options.status, 200, "CORS preflight");
+  const wrongMethod = await handler(new Request("https://edge.test/attempt", { method: "GET" }));
+  eq(wrongMethod.status, 405, "method restriction");
+  const invalidJson = await handler(new Request("https://edge.test/attempt", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{",
+  }));
+  eq(invalidJson.status, 400, "invalid JSON");
+  const missingIds = await handler(new Request("https://edge.test/attempt", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event: "click" }),
+  }));
+  eq(missingIds.status, 400, "missing identifiers");
 });
