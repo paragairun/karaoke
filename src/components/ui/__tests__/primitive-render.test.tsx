@@ -64,7 +64,8 @@ const testedUiFiles = [
   "sonner.tsx", "switch.tsx", "table.tsx", "tabs.tsx", "textarea.tsx", "toast.tsx",
   "toaster.tsx", "toggle-group.tsx", "toggle.tsx", "tooltip.tsx",
 ];
-\nconst cases: Array<[string, React.ElementType, Record<string, unknown>]> = [
+
+const cases: Array<[string, React.ElementType, Record<string, unknown>]> = [
   ["Accordion", Accordion.Accordion, { type: "single", collapsible: true, defaultValue: "item" }],
   ["AlertDialog", AlertDialog.AlertDialog, {}],
   ["Alert", Alert.Alert, {}],
@@ -114,7 +115,12 @@ const testedUiFiles = [
   ["TooltipProvider", Tooltip.TooltipProvider, {}],
 ];
 
-describe("UI primitive render catalogue", () => {\n  it("has a render test for every UI primitive module", () => {\n    const discovered = Object.keys(import.meta.glob("../*.tsx")).map((path) => path.split("/").pop()!).sort();\n    expect(discovered).toEqual([...testedUiFiles].sort());\n    expect(cases).toHaveLength(testedUiFiles.length);\n  });
+describe("UI primitive render catalogue", () => {
+  it("has a render test for every UI primitive module", () => {
+    const discovered = Object.keys(import.meta.glob("../*.tsx")).map((path) => path.split("/").pop()!).sort();
+    expect(discovered).toEqual([...testedUiFiles].sort());
+    expect(cases).toHaveLength(testedUiFiles.length);
+  });
   it.each(cases)("%s renders without throwing", (name, Component, props) => {
     const html = renderToString(
       <Sidebar.SidebarProvider>
