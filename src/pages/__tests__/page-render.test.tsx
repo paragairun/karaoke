@@ -73,7 +73,8 @@ vi.mock("@/hooks/useVocalSeparation", () => ({
 }));
 vi.mock("@/hooks/useVocalsComparison", () => ({
   useVocalsComparison: () => ({
-    score: null, accuracy: null, flow: null, expression: null, isAnalyzing: false,
+    metrics: { totalScore: 0, accuracy: 0, flow: 0, expression: 0, noiseFloorSnapshot: 0, scoredFrames: 0, volume: 0, isVoiceDetected: false, referenceActive: false, outputDelayMs: 0 },
+    referenceContour: null, score: null, accuracy: null, flow: null, expression: null, isAnalyzing: false,
     startAnalysis: vi.fn(), stopAnalysis: vi.fn(), reset: vi.fn(),
   }),
 }));
