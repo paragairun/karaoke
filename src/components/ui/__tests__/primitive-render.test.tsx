@@ -42,6 +42,7 @@ import * as Sheet from "@/components/ui/sheet";
 import * as Sidebar from "@/components/ui/sidebar";
 import * as Skeleton from "@/components/ui/skeleton";
 import * as Slider from "@/components/ui/slider";
+import * as Switch from "@/components/ui/switch";
 import * as Sonner from "@/components/ui/sonner";
 import * as Table from "@/components/ui/table";
 import * as Tabs from "@/components/ui/tabs";
@@ -52,7 +53,18 @@ import * as ToggleGroup from "@/components/ui/toggle-group";
 import * as Toggle from "@/components/ui/toggle";
 import * as Tooltip from "@/components/ui/tooltip";
 
-const cases: Array<[string, React.ElementType, Record<string, unknown>]> = [
+const testedUiFiles = [
+  "accordion.tsx", "alert-dialog.tsx", "alert.tsx", "aspect-ratio.tsx", "avatar.tsx",
+  "badge.tsx", "breadcrumb.tsx", "button.tsx", "calendar.tsx", "card.tsx", "carousel.tsx",
+  "chart.tsx", "checkbox.tsx", "collapsible.tsx", "command.tsx", "context-menu.tsx",
+  "dialog.tsx", "drawer.tsx", "dropdown-menu.tsx", "hover-card.tsx", "input-otp.tsx",
+  "input.tsx", "label.tsx", "menubar.tsx", "navigation-menu.tsx", "pagination.tsx",
+  "popover.tsx", "progress.tsx", "radio-group.tsx", "resizable.tsx", "scroll-area.tsx",
+  "select.tsx", "separator.tsx", "sheet.tsx", "sidebar.tsx", "skeleton.tsx", "slider.tsx",
+  "sonner.tsx", "switch.tsx", "table.tsx", "tabs.tsx", "textarea.tsx", "toast.tsx",
+  "toaster.tsx", "toggle-group.tsx", "toggle.tsx", "tooltip.tsx",
+];
+\nconst cases: Array<[string, React.ElementType, Record<string, unknown>]> = [
   ["Accordion", Accordion.Accordion, { type: "single", collapsible: true, defaultValue: "item" }],
   ["AlertDialog", AlertDialog.AlertDialog, {}],
   ["Alert", Alert.Alert, {}],
@@ -90,6 +102,7 @@ const cases: Array<[string, React.ElementType, Record<string, unknown>]> = [
   ["SidebarProvider", Sidebar.SidebarProvider, {}],
   ["Skeleton", Skeleton.Skeleton, {}],
   ["Slider", Slider.Slider, { defaultValue: [25], max: 100 }],
+  ["Switch", Switch.Switch, { checked: false }],
   ["Sonner Toaster", Sonner.Toaster, {}],
   ["Table", Table.Table, {}],
   ["Tabs", Tabs.Tabs, { defaultValue: "one" }],
@@ -101,7 +114,7 @@ const cases: Array<[string, React.ElementType, Record<string, unknown>]> = [
   ["TooltipProvider", Tooltip.TooltipProvider, {}],
 ];
 
-describe("UI primitive render catalogue", () => {
+describe("UI primitive render catalogue", () => {\n  it("has a render test for every UI primitive module", () => {\n    const discovered = Object.keys(import.meta.glob("../*.tsx")).map((path) => path.split("/").pop()!).sort();\n    expect(discovered).toEqual([...testedUiFiles].sort());\n    expect(cases).toHaveLength(testedUiFiles.length);\n  });
   it.each(cases)("%s renders without throwing", (name, Component, props) => {
     const html = renderToString(
       <Sidebar.SidebarProvider>
