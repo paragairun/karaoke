@@ -68,7 +68,7 @@ export function cleanInteger(value: unknown, min: number, max: number, fallback:
 // Uses ipapi.co (free tier, HTTPS, no API key needed for light usage).
 // Any failure here is swallowed -- a broken geolocation lookup should never
 // block a score submission, it just means city stays null.
-async export function geolocateFromIP(ip: string | null): Promise<string | null> {
+export async function geolocateFromIP(ip: string | null): Promise<string | null> {
   if (!ip || ip === "unknown") return null;
   try {
     const resp = await fetch(`https://ipapi.co/${ip}/json/`, {
