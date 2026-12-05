@@ -3,6 +3,7 @@ import {
   lengthPenalty, isLongVersion, formatDuration, decodeHtmlEntities,
   normalizeQuery, generateAlternativeQueries,
 } from "./index.ts";
+import { handler } from "./index.ts";
 
 function eq(actual: unknown, expected: unknown, label: string) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -44,4 +45,18 @@ Deno.test("formatting, HTML decoding and query expansion are stable", () => {
   eq(normalizeQuery("  KESARIYA   SONGS "), "kesariya songs", "query normalization");
   ok(generateAlternativeQueries("kesariya").includes("kesariya song"), "short query gets song variant");
   ok(generateAlternativeQueries("kesariya songs").includes("kesariya"), "song suffix is removed");
+});
+
+
+Deno.test("search-music handler validates request shape before contacting providers", async () => {
+  const options = await handler(new Request("https://edge.test/search", { method: "OPTIONS" }));
+  eq(options.status, 200, "CORS preflight");
+  const empty = await handler(new Request("https://edge.test/search", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: "   " }),
+  }));
+  eq(empty.status, 400, "empty query");
+  const tooLong = await handler(new Request("https://edge.test/search", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: "x".repeat(10000) }),
+  }));
+  eq(tooLong.status, 400, "oversized query");
 });
