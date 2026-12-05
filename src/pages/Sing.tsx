@@ -979,7 +979,7 @@ const Sing = () => {
         audio.pause();
       }
     }
-  }, [isPlaying, vocalsShouldBeSilent, separatedAudio?.vocalsUrl]);
+  }, [isPlaying, vocalsShouldBeSilent, separatedAudio?.vocalsUrl, vocalsBlobUrl]);
 
   // Sync vocals volume — volume=0 for silence, never .muted (unreliable on
   // Android WebView when a sibling element on the same URL has gone through
@@ -1154,6 +1154,28 @@ const Sing = () => {
     }
 
   }, [isPlaying, isPlayerReady, isMicActive, startAnalysis, toast]);
+
+  // Space toggles the same player control as the on-screen Play/Pause button.
+  // Leave native keyboard behaviour intact when focus is inside an interactive
+  // control (including the Play button itself), a text field, or an open dialog.
+  useEffect(() => {
+    const handlePlayerShortcut = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (showResults || showExitConfirm || showPauseCheckpoint) return;
+
+      const target = event.target;
+      if (target instanceof HTMLElement && (
+        target.isContentEditable ||
+        target.closest('input, textarea, select, button, [role="button"], [role="slider"], [contenteditable="true"]')
+      )) return;
+
+      event.preventDefault();
+      void togglePlay();
+    };
+
+    document.addEventListener('keydown', handlePlayerShortcut);
+    return () => document.removeEventListener('keydown', handlePlayerShortcut);
+  }, [togglePlay, showResults, showExitConfirm, showPauseCheckpoint]);
 
   // Start playback automatically once this track's separated backing audio is
   // ready. Browsers may still require a user gesture; togglePlay handles that
