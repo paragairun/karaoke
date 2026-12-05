@@ -48,6 +48,10 @@
 //   - X close top-right
 //   - max-w-md, rounded-2xl, max-h-90dvh with overflow-y-auto (Rule 4)
 //   Single DialogPrimitive.Content template reused across all three (Rule 2).
+// v18 — independent playback and microphone startup.
+//   Playback no longer waits for microphone permission or analysis setup.
+//   Microphone capture starts independently after the audio play request;
+//   microphone denial/failure cannot block the backing track.
 // v16 — mic-before-audio + vocals mute race fix.
 //   FIXED:
 //   - togglePlay() now awaits warmMicPermission() BEFORE audio.play(). This
@@ -99,7 +103,7 @@ import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from 
 import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
-import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
+import { setMediaSession, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
 import { updateNativeCastButton, hideNativeCastButton, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
@@ -301,6 +305,8 @@ const Sing = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const vocalsAudioRef = useRef<HTMLAudioElement | null>(null);
   const vocalsPlayPromiseRef = useRef<Promise<void> | null>(null);
+  const vocalsPlaybackRequestRef = useRef(0);
+  const autoPlayAttemptedForRef = useRef<string | null>(null);
   const timeSyncRafRef = useRef<number | null>(null);
   const separationStartedAtRef = useRef<number | null>(null);
   const separationTriggeredRef = useRef<string | null>(null);
@@ -841,7 +847,14 @@ const Sing = () => {
       }
     });
 
-    audio.addEventListener('play', () => { if (isMounted) { setIsPlaying(true); startTimeSync(); } });
+    const syncGuidePosition = () => {
+      const guide = vocalsAudioRef.current;
+      if (guide && Number.isFinite(audio.currentTime)) guide.currentTime = audio.currentTime;
+    };
+    audio.addEventListener('play', () => {
+      if (isMounted) { syncGuidePosition(); setIsPlaying(true); startTimeSync(); }
+    });
+    audio.addEventListener('seeked', syncGuidePosition);
     audio.addEventListener('pause', () => { if (isMounted) { setIsPlaying(false); stopTimeSync(); } });
     audio.addEventListener('ended', () => { if (isMounted) { setIsPlaying(false); stopTimeSync(); setShowResults(true); } });
     audio.addEventListener('error', () => {
@@ -875,6 +888,7 @@ const Sing = () => {
     return () => {
       isMounted = false;
       stopTimeSync();
+      audio.removeEventListener('seeked', syncGuidePosition);
       audio.pause(); audio.src = '';
       if (objectUrlToRevoke) URL.revokeObjectURL(objectUrlToRevoke);
       audioRef.current = null;
@@ -922,10 +936,12 @@ const Sing = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vocalsBlobUrl, separatedAudio?.vocalsUrl]);
 
-  // Sync vocals playback with main player
+  // Sync vocals playback with main player. A request token prevents a stale
+  // pending play() from pausing the guide after the user has already resumed.
   useEffect(() => {
     const audio = vocalsAudioRef.current;
     if (!audio || !separatedAudio?.vocalsUrl) return;
+    const request = ++vocalsPlaybackRequestRef.current;
     // Checks vocalsShouldBeSilent now, not just vocalsEnabled -- guarantees
     // the audio element is actually PAUSED whenever it should be silent,
     // not just muted/zero-volume while technically still playing.
@@ -951,7 +967,9 @@ const Sing = () => {
       // browser swallows — play() still resolves and audio keeps going.
       const pending = vocalsPlayPromiseRef.current;
       if (pending) {
-        pending.finally(() => { audio.pause(); });
+        pending.finally(() => {
+          if (request === vocalsPlaybackRequestRef.current && (!isPlaying || vocalsShouldBeSilent)) audio.pause();
+        });
       } else {
         audio.pause();
       }
@@ -1083,25 +1101,19 @@ const Sing = () => {
     setShowPauseCheckpoint(false);
     setShowExitConfirm(false);
 
-    // ── Mic BEFORE audio (Android call-routing fix) ───────────────────────────
-    // On Android WebView, getUserMedia AFTER audio.play() causes the OS to
-    // route the mic through the voice-call path instead of the media path.
-    // warmMicPermission() calls getUserMedia and caches the stream; we await
-    // it so the mic is acquired (getUserMedia has resolved) before audio
-    // starts. startAnalysis() then picks up the cached stream via
-    // requestMicrophone() and skips its own getUserMedia call entirely.
-    if (!isMicActive) await warmMicPermission();
-
-    // If the audio context is suspended (common after pause on mobile),
-    // it must be resumed before play() will succeed.
-    // This silently fails on browsers that don't support AudioContext — non-fatal.
+    // Playback is independent of microphone permission and analysis.
+    // Start the song first; microphone capture runs as a separate, non-blocking
+    // task and can fail without preventing the backing track from playing.
     try {
       const ctx = (audio as any)._audioCtx;
       if (ctx?.state === 'suspended') await ctx.resume();
     } catch { /* non-fatal */ }
 
+    const playback = audio.play();
+    if (!isMicActive) void startAnalysis();
+
     try {
-      await audio.play();
+      await playback;
     } catch (err) {
       const name = (err as any)?.name;
 
@@ -1136,11 +1148,16 @@ const Sing = () => {
       return;
     }
 
-    // Mic was pre-warmed above; now wire up the full analysis graph.
-    // startAnalysis() picks up the cached stream from warmMicPermission()
-    // via requestMicrophone() — no second getUserMedia call needed.
-    if (!isMicActive) startAnalysis().catch(console.warn);
   }, [isPlaying, isPlayerReady, isMicActive, startAnalysis, toast]);
+
+  // Start playback automatically once this track's separated backing audio is
+  // ready. Browsers may still require a user gesture; togglePlay handles that
+  // case and leaves the normal Play control available.
+  useEffect(() => {
+    if (!track?.id || !isPlayerReady || autoPlayAttemptedForRef.current === track.id) return;
+    autoPlayAttemptedForRef.current = track.id;
+    void togglePlay();
+  }, [track?.id, isPlayerReady, togglePlay]);
 
   const toggleMic = useCallback(async () => {
     if (isMicActive) stopAnalysis();
