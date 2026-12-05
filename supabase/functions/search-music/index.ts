@@ -96,7 +96,7 @@ const UNUSUAL_VERSION_WORDS = [
 const LONG_QUERY_WORDS = /\b(long|extended|full|jukebox|non-?stop|medley|mashup)\b/i;
 
 /** "4:13" / "1:02:03" / 253 -> seconds; undefined if unknown. */
-export function durationToSeconds(d: string | number | undefined | null): number | undefined {
+function durationToSeconds(d: string | number | undefined | null): number | undefined {
   if (typeof d === 'number') return Number.isFinite(d) && d > 0 ? d : undefined;
   if (!d) return undefined;
   const parts = String(d).trim().split(':').map(Number);
@@ -106,7 +106,7 @@ export function durationToSeconds(d: string | number | undefined | null): number
 }
 
 /** Title for comparison: lower case, "(From ...)" tags and punctuation removed. */
-export function normalizeSongTitle(title: string): string {
+function normalizeSongTitle(title: string): string {
   return (title || '')
     .toLowerCase()
     .replace(/[([]\s*from\b[^)\]]*[)\]]/g, ' ')      // (From "Film") / [From ...]
@@ -117,7 +117,7 @@ export function normalizeSongTitle(title: string): string {
 }
 
 /** First listed artist, lower case. */
-export function primaryArtist(artist: string): string {
+function primaryArtist(artist: string): string {
   return (artist || '')
     .toLowerCase()
     .split(/,|&|\band\b|\bfeat\.?\b|\bft\.?\b|\bx\b/)[0]
@@ -127,7 +127,7 @@ export function primaryArtist(artist: string): string {
 
 interface Songish { title: string; artist: string; duration?: string | number }
 
-export function sameSong(a: Songish, b: Songish): boolean {
+function sameSong(a: Songish, b: Songish): boolean {
   const da = durationToSeconds(a.duration), db = durationToSeconds(b.duration);
   if (da === undefined || db === undefined) return false;
   if (Math.abs(da - db) > SAME_SONG_DURATION_TOLERANCE_S) return false;
@@ -140,7 +140,7 @@ const hasWord = (text: string, word: string) =>
   new RegExp(`(^|[^\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu').test(text);
 
 /** The unusual-version word in the title the user did NOT ask for, or null. */
-export function unusualVersionWord(title: string, query: string): string | null {
+function unusualVersionWord(title: string, query: string): string | null {
   for (const w of UNUSUAL_VERSION_WORDS) {
     if (hasWord(title, w) && !hasWord(query, w)) return w;
   }
@@ -148,7 +148,7 @@ export function unusualVersionWord(title: string, query: string): string | null 
 }
 
 /** Ranking penalty for long versions (0 when the search asks for one). */
-export function lengthPenalty(durationS: number | undefined, query: string, title = ''): number {
+function lengthPenalty(durationS: number | undefined, query: string, title = ''): number {
   if (!durationS || LONG_QUERY_WORDS.test(query)) return 0;
   // Searched for live/medley/... and this result is one: those run longer.
   if (UNUSUAL_VERSION_WORDS.some(w => hasWord(query, w) && hasWord(title, w))) return 0;
@@ -157,10 +157,13 @@ export function lengthPenalty(durationS: number | undefined, query: string, titl
   return 0;
 }
 
-export function isLongVersion(durationS: number | undefined): boolean {
+function isLongVersion(durationS: number | undefined): boolean {
   return !!durationS && durationS > LONG_VERSION_S;
 }
 // END SHARED RULES
+
+// Export the shared rules without changing their mirrored source block.
+export { durationToSeconds, normalizeSongTitle, primaryArtist, sameSong, unusualVersionWord, lengthPenalty, isLongVersion };
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
 
