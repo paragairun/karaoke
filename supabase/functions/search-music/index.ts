@@ -96,7 +96,7 @@ const UNUSUAL_VERSION_WORDS = [
 const LONG_QUERY_WORDS = /\b(long|extended|full|jukebox|non-?stop|medley|mashup)\b/i;
 
 /** "4:13" / "1:02:03" / 253 -> seconds; undefined if unknown. */
-function durationToSeconds(d: string | number | undefined | null): number | undefined {
+export function durationToSeconds(d: string | number | undefined | null): number | undefined {
   if (typeof d === 'number') return Number.isFinite(d) && d > 0 ? d : undefined;
   if (!d) return undefined;
   const parts = String(d).trim().split(':').map(Number);
@@ -106,7 +106,7 @@ function durationToSeconds(d: string | number | undefined | null): number | unde
 }
 
 /** Title for comparison: lower case, "(From ...)" tags and punctuation removed. */
-function normalizeSongTitle(title: string): string {
+export function normalizeSongTitle(title: string): string {
   return (title || '')
     .toLowerCase()
     .replace(/[([]\s*from\b[^)\]]*[)\]]/g, ' ')      // (From "Film") / [From ...]
@@ -117,7 +117,7 @@ function normalizeSongTitle(title: string): string {
 }
 
 /** First listed artist, lower case. */
-function primaryArtist(artist: string): string {
+export function primaryArtist(artist: string): string {
   return (artist || '')
     .toLowerCase()
     .split(/,|&|\band\b|\bfeat\.?\b|\bft\.?\b|\bx\b/)[0]
@@ -127,7 +127,7 @@ function primaryArtist(artist: string): string {
 
 interface Songish { title: string; artist: string; duration?: string | number }
 
-function sameSong(a: Songish, b: Songish): boolean {
+export function sameSong(a: Songish, b: Songish): boolean {
   const da = durationToSeconds(a.duration), db = durationToSeconds(b.duration);
   if (da === undefined || db === undefined) return false;
   if (Math.abs(da - db) > SAME_SONG_DURATION_TOLERANCE_S) return false;
@@ -140,7 +140,7 @@ const hasWord = (text: string, word: string) =>
   new RegExp(`(^|[^\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu').test(text);
 
 /** The unusual-version word in the title the user did NOT ask for, or null. */
-function unusualVersionWord(title: string, query: string): string | null {
+export function unusualVersionWord(title: string, query: string): string | null {
   for (const w of UNUSUAL_VERSION_WORDS) {
     if (hasWord(title, w) && !hasWord(query, w)) return w;
   }
@@ -148,7 +148,7 @@ function unusualVersionWord(title: string, query: string): string | null {
 }
 
 /** Ranking penalty for long versions (0 when the search asks for one). */
-function lengthPenalty(durationS: number | undefined, query: string, title = ''): number {
+export function lengthPenalty(durationS: number | undefined, query: string, title = ''): number {
   if (!durationS || LONG_QUERY_WORDS.test(query)) return 0;
   // Searched for live/medley/... and this result is one: those run longer.
   if (UNUSUAL_VERSION_WORDS.some(w => hasWord(query, w) && hasWord(title, w))) return 0;
@@ -157,7 +157,7 @@ function lengthPenalty(durationS: number | undefined, query: string, title = '')
   return 0;
 }
 
-function isLongVersion(durationS: number | undefined): boolean {
+export function isLongVersion(durationS: number | undefined): boolean {
   return !!durationS && durationS > LONG_VERSION_S;
 }
 // END SHARED RULES
@@ -208,13 +208,13 @@ async function renderAwareFetch(baseUrl: string, fullUrl: string, timeoutMs: num
   }
 }
 
-function formatDuration(seconds: number): string {
+export function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-function decodeHtmlEntities(text: string): string {
+export function decodeHtmlEntities(text: string): string {
   if (!text) return text;
   return text
     .replace(/&quot;/g, '"').replace(/&amp;/g, '&')
@@ -226,7 +226,7 @@ function decodeHtmlEntities(text: string): string {
 
 // ─── Scoring ──────────────────────────────────────────────────────────────────
 
-function calculateRelevanceScore(query: string, track: Track): number {
+export function calculateRelevanceScore(query: string, track: Track): number {
   const q = query.toLowerCase().trim();
   const title = track.title.toLowerCase();
   const artist = track.artist.toLowerCase();
@@ -275,7 +275,7 @@ const typoFixes: Record<string, string> = {
   'channamereya': 'channa mereya',
 };
 
-function normalizeQuery(query: string): string {
+export function normalizeQuery(query: string): string {
   let q = query.toLowerCase().trim().replace(/\s+/g, ' ');
   for (const [typo, fix] of Object.entries(typoFixes)) {
     if (q.includes(typo)) q = q.replace(typo, fix);
@@ -283,7 +283,7 @@ function normalizeQuery(query: string): string {
   return q;
 }
 
-function generateAlternativeQueries(query: string): string[] {
+export function generateAlternativeQueries(query: string): string[] {
   const normalized = normalizeQuery(query);
   const alts: Set<string> = new Set([normalized]);
   if (/\bsongs?\b/.test(normalized)) {
@@ -561,7 +561,7 @@ const MIN_RESULTS_BEFORE_YOUTUBE_FALLBACK = 5;
 // relevance+popularity scoring, regardless of which source(s) the pool
 // came from. Kept as one function so tier1-only, tier2-only, and the
 // legacy combined path can never silently apply different ranking logic.
-function dedupeAndRank(tracks: Track[], normalizedForCache: string): Track[] {
+export function dedupeAndRank(tracks: Track[], normalizedForCache: string): Track[] {
   const seen = new Set<string>();
   const unique: Track[] = [];
   for (const t of tracks) {
@@ -755,7 +755,7 @@ async function searchGaanaOnly(originalQuery: string): Promise<Track[]> {
 // production: every "He Ram He Ram" result showed 36.2L). When one value covers
 // most of a source's results, the counts are treated as unreliable for that
 // response: hidden and left out of ranking (they can add up to 150 points).
-function dropUnreliablePlayCounts(tracks: Track[]): Track[] {
+export function dropUnreliablePlayCounts(tracks: Track[]): Track[] {
   const bySource = new Map<string, Track[]>();
   for (const t of tracks) bySource.set(t.source, [...(bySource.get(t.source) ?? []), t]);
   const unreliable = new Set<string>();
@@ -847,7 +847,7 @@ async function finalizeResults(tracks: Track[], query: string): Promise<Track[]>
   return groups;
 }
 
-serve(async (req) => {
+export async function handler(req: Request) {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -949,4 +949,7 @@ serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
-});
+}
+
+// Keep the Supabase Edge Function entry point inert when imported by tests.
+if (import.meta.main) serve(handler);
