@@ -301,6 +301,8 @@ const Sing = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const vocalsAudioRef = useRef<HTMLAudioElement | null>(null);
   const vocalsPlayPromiseRef = useRef<Promise<void> | null>(null);
+  const vocalsPlaybackRequestRef = useRef(0);
+  const autoPlayAttemptedForRef = useRef<string | null>(null);
   const timeSyncRafRef = useRef<number | null>(null);
   const separationStartedAtRef = useRef<number | null>(null);
   const separationTriggeredRef = useRef<string | null>(null);
@@ -841,7 +843,14 @@ const Sing = () => {
       }
     });
 
-    audio.addEventListener('play', () => { if (isMounted) { setIsPlaying(true); startTimeSync(); } });
+    const syncGuidePosition = () => {
+      const guide = vocalsAudioRef.current;
+      if (guide && Number.isFinite(audio.currentTime)) guide.currentTime = audio.currentTime;
+    };
+    audio.addEventListener('play', () => {
+      if (isMounted) { syncGuidePosition(); setIsPlaying(true); startTimeSync(); }
+    });
+    audio.addEventListener('seeked', syncGuidePosition);
     audio.addEventListener('pause', () => { if (isMounted) { setIsPlaying(false); stopTimeSync(); } });
     audio.addEventListener('ended', () => { if (isMounted) { setIsPlaying(false); stopTimeSync(); setShowResults(true); } });
     audio.addEventListener('error', () => {
@@ -875,6 +884,7 @@ const Sing = () => {
     return () => {
       isMounted = false;
       stopTimeSync();
+      audio.removeEventListener('seeked', syncGuidePosition);
       audio.pause(); audio.src = '';
       if (objectUrlToRevoke) URL.revokeObjectURL(objectUrlToRevoke);
       audioRef.current = null;
@@ -922,10 +932,12 @@ const Sing = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vocalsBlobUrl, separatedAudio?.vocalsUrl]);
 
-  // Sync vocals playback with main player
+  // Sync vocals playback with main player. A request token prevents a stale
+  // pending play() from pausing the guide after the user has already resumed.
   useEffect(() => {
     const audio = vocalsAudioRef.current;
     if (!audio || !separatedAudio?.vocalsUrl) return;
+    const request = ++vocalsPlaybackRequestRef.current;
     // Checks vocalsShouldBeSilent now, not just vocalsEnabled -- guarantees
     // the audio element is actually PAUSED whenever it should be silent,
     // not just muted/zero-volume while technically still playing.
@@ -951,7 +963,9 @@ const Sing = () => {
       // browser swallows — play() still resolves and audio keeps going.
       const pending = vocalsPlayPromiseRef.current;
       if (pending) {
-        pending.finally(() => { audio.pause(); });
+        pending.finally(() => {
+          if (request === vocalsPlaybackRequestRef.current && (!isPlaying || vocalsShouldBeSilent)) audio.pause();
+        });
       } else {
         audio.pause();
       }
@@ -1141,6 +1155,15 @@ const Sing = () => {
     // via requestMicrophone() — no second getUserMedia call needed.
     if (!isMicActive) startAnalysis().catch(console.warn);
   }, [isPlaying, isPlayerReady, isMicActive, startAnalysis, toast]);
+
+  // Start playback automatically once this track's separated backing audio is
+  // ready. Browsers may still require a user gesture; togglePlay handles that
+  // case and leaves the normal Play control available.
+  useEffect(() => {
+    if (!track?.id || !isPlayerReady || autoPlayAttemptedForRef.current === track.id) return;
+    autoPlayAttemptedForRef.current = track.id;
+    void togglePlay();
+  }, [track?.id, isPlayerReady, togglePlay]);
 
   const toggleMic = useCallback(async () => {
     if (isMicActive) stopAnalysis();
