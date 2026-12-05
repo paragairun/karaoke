@@ -15,12 +15,12 @@ const SCORE_WEIGHTS = { accuracy: 0.5, flow: 0.25, expression: 0.25 };
 const RATING_THRESHOLDS: Array<[number, string]> = [
   [900, "L"], [800, "S"], [700, "A"], [600, "B"], [500, "C"], [300, "D"],
 ];
-function ratingForScore(score: number): string {
+export function ratingForScore(score: number): string {
   for (const [min, letter] of RATING_THRESHOLDS) if (score >= min) return letter;
   return "F";
 }
 // Total from components (null = no data, left out and weights renormalised).
-function combineScore(acc: number | null, flow: number | null, expr: number | null): number | null {
+export function combineScore(acc: number | null, flow: number | null, expr: number | null): number | null {
   if (acc === null) return null;
   let sum = acc * SCORE_WEIGHTS.accuracy;
   let weight = SCORE_WEIGHTS.accuracy;
@@ -39,7 +39,7 @@ function json(body: unknown, status = 200) {
   });
 }
 
-function cleanText(value: unknown, maxLength: number, required = false) {
+export function cleanText(value: unknown, maxLength: number, required = false) {
   if (typeof value !== "string") {
     if (required) throw new Error("Invalid text field");
     return null;
@@ -50,7 +50,7 @@ function cleanText(value: unknown, maxLength: number, required = false) {
   return cleaned.length ? cleaned : null;
 }
 
-function cleanInteger(value: unknown, min: number, max: number, fallback: number | null = null) {
+export function cleanInteger(value: unknown, min: number, max: number, fallback: number | null = null) {
   if (value === null || value === undefined) {
     if (fallback === null) throw new Error("Missing numeric field");
     return fallback;
@@ -68,7 +68,7 @@ function cleanInteger(value: unknown, min: number, max: number, fallback: number
 // Uses ipapi.co (free tier, HTTPS, no API key needed for light usage).
 // Any failure here is swallowed -- a broken geolocation lookup should never
 // block a score submission, it just means city stays null.
-async function geolocateFromIP(ip: string | null): Promise<string | null> {
+export async function geolocateFromIP(ip: string | null): Promise<string | null> {
   if (!ip || ip === "unknown") return null;
   try {
     const resp = await fetch(`https://ipapi.co/${ip}/json/`, {
@@ -87,7 +87,7 @@ async function geolocateFromIP(ip: string | null): Promise<string | null> {
   }
 }
 
-serve(async (req) => {
+export async function handler(req: Request) {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -232,4 +232,7 @@ serve(async (req) => {
     const message = error instanceof Error ? error.message : "Failed to submit score";
     return json({ error: message }, 500);
   }
-});
+}
+
+// Keep the Supabase Edge Function entry point inert when imported by tests.
+if (import.meta.main) serve(handler);

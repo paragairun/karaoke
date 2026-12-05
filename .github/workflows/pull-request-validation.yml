@@ -32,6 +32,17 @@ jobs:
       - name: Production build
         run: bun run build
 
+  edge-functions:
+    name: Supabase Edge Function unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run Edge Function unit tests
+        run: deno test --no-check --allow-env supabase/functions
+
   android:
     name: Android native compile and unit tests
     runs-on: ubuntu-latest
