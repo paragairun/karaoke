@@ -1,4 +1,5 @@
 import { bytesToBase64, isValidTrackId, storagePaths, publicUrl, isStale } from "./index.ts";
+import { handler } from "./index.ts";
 
 function eq(actual: unknown, expected: unknown, label: string) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(label + ": " + JSON.stringify(actual));
@@ -23,4 +24,23 @@ Deno.test("binary conversion and stale-job boundary are deterministic", () => {
   eq(bytesToBase64(new Uint8Array([0, 1, 2, 255])), "AAEC/w==", "base64");
   eq(isStale({ startedAt: Date.now() + 60_000 } as any), false, "future job is not stale");
   eq(isStale({ startedAt: 0 } as any), true, "old job is stale");
+});
+
+
+Deno.test("separate-vocals handler rejects malformed actions and unsafe track IDs", async () => {
+  const options = await handler(new Request("https://edge.test/separate", { method: "OPTIONS" }));
+  eq(options.status, 200, "CORS preflight");
+  const missing = await handler(new Request("https://edge.test/separate", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "separate" }),
+  }));
+  eq(missing.status, 400, "missing source fields");
+  const unsafe = await handler(new Request("https://edge.test/separate", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "separate", audioUrl: "https://cdn.saavncdn.com/a.mp3", trackId: "../bad" }),
+  }));
+  eq(unsafe.status, 400, "unsafe track ID");
+  const unknown = await handler(new Request("https://edge.test/separate", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "unknown" }),
+  }));
+  eq(unknown.status, 400, "unknown action");
 });
