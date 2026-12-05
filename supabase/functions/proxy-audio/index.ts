@@ -7,7 +7,7 @@ const corsHeaders = {
   "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
 };
 
-function inferContentType(url: string, fallback: string | null) {
+export function inferContentType(url: string, fallback: string | null) {
   const ct = (fallback || "").toLowerCase();
   if (ct && ct !== "application/octet-stream") return fallback!;
 
@@ -52,7 +52,7 @@ async function getUserIdIfPresent(req: Request): Promise<string | null> {
   }
 }
 
-function isAllowedAudioUrl(audioUrl: string) {
+export function isAllowedAudioUrl(audioUrl: string) {
   try {
     const parsed = new URL(audioUrl);
     if (parsed.protocol !== "https:") return false;
@@ -63,7 +63,7 @@ function isAllowedAudioUrl(audioUrl: string) {
   }
 }
 
-serve(async (req) => {
+export async function handler(req: Request) {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -157,4 +157,7 @@ serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}
+
+// Keep the Supabase Edge Function entry point inert when imported by tests.
+if (import.meta.main) serve(handler);
