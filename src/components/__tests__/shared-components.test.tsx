@@ -9,7 +9,8 @@ import { VocalsIcon } from "@/components/icons/VocalsIcon";
 describe("shared application components", () => {
   it("PartyLeaderboard renders its loading state for a new stage", () => {
     const html = renderToString(<PartyLeaderboard stageId="stage-test" />);
-    expect(html).toContain("Loading");
+    expect(html).toContain("animate-pulse");
+    expect(html).not.toContain("No scores yet");
   });
 
   it("AudioDebugOverlay renders audio diagnostics without requiring a device", () => {
