@@ -106,7 +106,7 @@ describe("UI primitive render catalogue", () => {
     const html = renderToString(
       <Sidebar.SidebarProvider>
         <Tooltip.TooltipProvider>
-          {React.createElement(Component, props, <span>primitive child</span>)}
+          <Toast.ToastProvider>{React.createElement(Component, props, name === "Input" ? undefined : <span>primitive child</span>)}<Toast.ToastViewport /></Toast.ToastProvider>
         </Tooltip.TooltipProvider>
       </Sidebar.SidebarProvider>,
     );
