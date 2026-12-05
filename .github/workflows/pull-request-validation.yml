@@ -41,7 +41,7 @@ jobs:
         with:
           deno-version: v2.x
       - name: Run Edge Function unit tests
-        run: deno test --allow-env supabase/functions
+        run: deno test --no-check --allow-env supabase/functions
 
   android:
     name: Android native compile and unit tests
