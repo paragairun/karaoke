@@ -238,8 +238,13 @@ function ScoreBreakdown({
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-// Guide vocals start at 30% (was 40%): audible as a guide, quieter than the singer.
-const DEFAULT_VOCALS_VOLUME = 30;
+// Guide vocals start very quietly. The UI slider uses a squared response curve
+// so its lower range provides finer control over loud, normalised vocal stems.
+const DEFAULT_VOCALS_VOLUME = 15;
+const getVocalsOutputVolume = (sliderPercent: number) => {
+  const normalized = Math.max(0, Math.min(100, sliderPercent)) / 100;
+  return normalized * normalized;
+};
 
 const Sing = () => {
   const { trackId } = useParams();
@@ -930,7 +935,7 @@ const Sing = () => {
     // Never set .muted = true — unreliable once a sibling element on the same
     // URL has gone through createMediaElementSource(). Use volume=0 for silence
     // (same fix as the reference audio in useVocalsComparison, changelog pt 5).
-    audio.volume = vocalsShouldBeSilent ? 0 : vocalsVolume / 100;
+    audio.volume = vocalsShouldBeSilent ? 0 : getVocalsOutputVolume(vocalsVolume);
     vocalsAudioRef.current = audio;
     return () => { audio.pause(); audio.src = ''; vocalsAudioRef.current = null; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -981,7 +986,7 @@ const Sing = () => {
   // createMediaElementSource; see useVocalsComparison changelog point 5).
   useEffect(() => {
     if (!vocalsAudioRef.current) return;
-    vocalsAudioRef.current.volume = vocalsShouldBeSilent ? 0 : vocalsVolume / 100;
+    vocalsAudioRef.current.volume = vocalsShouldBeSilent ? 0 : getVocalsOutputVolume(vocalsVolume);
   }, [vocalsShouldBeSilent, vocalsVolume]);
 
   // ── Final score: resolve pending phrase starts when the results appear ────
