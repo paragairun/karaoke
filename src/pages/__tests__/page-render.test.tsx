@@ -125,7 +125,12 @@ const pages = [
   { name: "PrivacyPolicy", path: "/privacy", Component: PrivacyPolicy },
 ];
 
-describe("all routed pages render", () => {\n  it("has a render test for every page module", () => {\n    const discovered = Object.keys(import.meta.glob("../*.tsx")).map((path) => path.split("/").pop()!).sort();\n    const tested = pages.map(({ name }) => name + ".tsx").sort();\n    expect(discovered).toEqual(tested);\n  });
+describe("all routed pages render", () => {
+  it("has a render test for every page module", () => {
+    const discovered = Object.keys(import.meta.glob("../*.tsx")).map((path) => path.split("/").pop()!).sort();
+    const tested = pages.map(({ name }) => name + ".tsx").sort();
+    expect(discovered).toEqual(tested);
+  });
   it.each(pages)("$name renders at $path without throwing", ({ path, Component }) => {
     const html = renderToString(
       <MemoryRouter initialEntries={[path]}>
