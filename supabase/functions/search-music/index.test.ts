@@ -32,11 +32,11 @@ Deno.test("song identity normalizes film tags, punctuation and primary artists",
   ), false, "different durations must not collapse");
 });
 Deno.test("duration ranking avoids penalizing requested live versions", () => {
-  eq(lengthPenalty(700, "kesariya", "Kesariya"), 160, "long version penalty");
+  eq(lengthPenalty(1000, "kesariya", "Kesariya"), 160, "long version penalty");
   eq(lengthPenalty(700, "kesariya live", "Kesariya Live"), 0, "requested live version");
   eq(lengthPenalty(500, "kesariya", "Kesariya"), 50, "longish penalty");
-  eq(isLongVersion(601), true, "long version boundary");
-  eq(isLongVersion(500), false, "normal length");
+  eq(isLongVersion(1000), true, "long version boundary");
+  eq(isLongVersion(800), false, "normal length");
 });
 Deno.test("formatting, HTML decoding and query expansion are stable", () => {
   eq(formatDuration(187), "3:07", "duration formatting");
