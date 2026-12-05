@@ -48,6 +48,10 @@
 //   - X close top-right
 //   - max-w-md, rounded-2xl, max-h-90dvh with overflow-y-auto (Rule 4)
 //   Single DialogPrimitive.Content template reused across all three (Rule 2).
+// v18 — independent playback and microphone startup.
+//   Playback no longer waits for microphone permission or analysis setup.
+//   Microphone capture starts independently after the audio play request;
+//   microphone denial/failure cannot block the backing track.
 // v16 — mic-before-audio + vocals mute race fix.
 //   FIXED:
 //   - togglePlay() now awaits warmMicPermission() BEFORE audio.play(). This
@@ -99,7 +103,7 @@ import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from 
 import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
-import { setMediaSession, warmMicPermission, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
+import { setMediaSession, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
 import { updateNativeCastButton, hideNativeCastButton, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
@@ -1097,25 +1101,19 @@ const Sing = () => {
     setShowPauseCheckpoint(false);
     setShowExitConfirm(false);
 
-    // ── Mic BEFORE audio (Android call-routing fix) ───────────────────────────
-    // On Android WebView, getUserMedia AFTER audio.play() causes the OS to
-    // route the mic through the voice-call path instead of the media path.
-    // warmMicPermission() calls getUserMedia and caches the stream; we await
-    // it so the mic is acquired (getUserMedia has resolved) before audio
-    // starts. startAnalysis() then picks up the cached stream via
-    // requestMicrophone() and skips its own getUserMedia call entirely.
-    if (!isMicActive) await warmMicPermission();
-
-    // If the audio context is suspended (common after pause on mobile),
-    // it must be resumed before play() will succeed.
-    // This silently fails on browsers that don't support AudioContext — non-fatal.
+    // Playback is independent of microphone permission and analysis.
+    // Start the song first; microphone capture runs as a separate, non-blocking
+    // task and can fail without preventing the backing track from playing.
     try {
       const ctx = (audio as any)._audioCtx;
       if (ctx?.state === 'suspended') await ctx.resume();
     } catch { /* non-fatal */ }
 
+    const playback = audio.play();
+    if (!isMicActive) void startAnalysis();
+
     try {
-      await audio.play();
+      await playback;
     } catch (err) {
       const name = (err as any)?.name;
 
@@ -1150,10 +1148,6 @@ const Sing = () => {
       return;
     }
 
-    // Mic was pre-warmed above; now wire up the full analysis graph.
-    // startAnalysis() picks up the cached stream from warmMicPermission()
-    // via requestMicrophone() — no second getUserMedia call needed.
-    if (!isMicActive) startAnalysis().catch(console.warn);
   }, [isPlaying, isPlayerReady, isMicActive, startAnalysis, toast]);
 
   // Start playback automatically once this track's separated backing audio is
