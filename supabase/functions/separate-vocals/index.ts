@@ -205,7 +205,7 @@ function json(body: unknown, status = 200) {
 // path actually ran, defeating its entire purpose (never blocking the user).
 // Chunking at 8192 bytes keeps every fromCharCode call well under any
 // engine's argument-count limit.
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunkSize = 8192;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -222,7 +222,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 // query params would create a broken nested folder structure). This is
 // the server-side backstop against that, regardless of what the client
 // does or doesn't send.
-function isValidTrackId(trackId: string): boolean {
+export function isValidTrackId(trackId: string): boolean {
   if (!trackId || trackId.length === 0 || trackId.length > 200) return false;
   // Alphanumeric plus the handful of separator characters real track IDs
   // use (JioSaavn hashes, Gaana numeric IDs, YouTube video IDs) — no
@@ -232,7 +232,7 @@ function isValidTrackId(trackId: string): boolean {
 
 // ─── Storage helpers ────────────────────────────────────────────────────────
 
-function storagePaths(trackId: string) {
+export function storagePaths(trackId: string) {
   return {
     instrumental: `${trackId}/instrumental.mp3`,
     vocals: `${trackId}/vocals.mp3`,
@@ -250,7 +250,7 @@ function storagePaths(trackId: string) {
 
 type StemUrls = { instrumentalUrl: string; vocalsUrl: string; pitchUrl?: string };
 
-function publicUrl(supabaseUrl: string, path: string): string {
+export function publicUrl(supabaseUrl: string, path: string): string {
   return `${supabaseUrl}/storage/v1/object/public/${STORAGE_BUCKET}/${path}`;
 }
 
@@ -501,7 +501,7 @@ async function removeJob(admin: ReturnType<typeof createClient>, trackId: string
   await admin.storage.from(STORAGE_BUCKET).remove([storagePaths(trackId).job]).catch(() => {});
 }
 
-const isStale = (job: JobMarker) => Date.now() - job.startedAt > JOB_STALE_MS;
+export const isStale = (job: JobMarker) => Date.now() - job.startedAt > JOB_STALE_MS;
 
 // One-time upload URLs for the job: MP3s to the media server when it is
 // usable (else Supabase), the melody always to Supabase.
@@ -645,7 +645,7 @@ async function refreshLyricsFromLrclib(admin: ReturnType<typeof createClient>, t
 
 // ─── Handler ──────────────────────────────────────────────────────────────
 
-serve(async (req) => {
+export async function handler(req: Request) {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -813,4 +813,7 @@ serve(async (req) => {
     console.error("[separate-vocals] Error:", msg);
     return json({ error: msg }, 500);
   }
-});
+}
+
+// Keep the Supabase Edge Function entry point inert when imported by tests.
+if (import.meta.main) serve(handler);
