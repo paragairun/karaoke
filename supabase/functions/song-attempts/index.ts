@@ -122,7 +122,7 @@ export function clickRow(id: string, visitorId: string, data: Row, userId: strin
   };
 }
 
-serve(async (req) => {
+export async function handler(req: Request) {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return reply(405, { error: "POST only" });
 
@@ -181,4 +181,7 @@ serve(async (req) => {
     console.error("[song-attempts] error:", e instanceof Error ? e.message : e);
     return reply(500, { error: "internal error" });
   }
-});
+}
+
+// Keep the Supabase Edge Function entry point inert when imported by tests.
+if (import.meta.main) serve(handler);
