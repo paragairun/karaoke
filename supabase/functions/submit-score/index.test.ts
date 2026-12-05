@@ -1,4 +1,5 @@
 import { ratingForScore, combineScore, cleanText, cleanInteger } from "./index.ts";
+import { handler } from "./index.ts";
 
 function eq(actual: unknown, expected: unknown, label: string) {
   if (actual !== expected) throw new Error(label + ": expected " + expected + ", got " + actual);
@@ -38,4 +39,17 @@ Deno.test("score input sanitizers reject invalid values and bound valid values",
   eq(cleanInteger(-5, 0, 100), 0, "lower bound");
   eq(cleanInteger(undefined, 0, 100, 0), 0, "fallback");
   throws(() => cleanInteger("nope", 0, 100), "Invalid numeric field");
+});
+
+
+Deno.test("submit-score handler enforces method and minimum song session", async () => {
+  const options = await handler(new Request("https://edge.test/score", { method: "OPTIONS" }));
+  eq(options.status, 200, "CORS preflight");
+  const wrongMethod = await handler(new Request("https://edge.test/score", { method: "GET" }));
+  eq(wrongMethod.status, 405, "method restriction");
+  const short = await handler(new Request("https://edge.test/score", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ score: 900, durationSeconds: 120, playedSeconds: 2, songTitle: "Song", trackId: "track-1" }),
+  }));
+  eq(short.status, 400, "short session");
 });
