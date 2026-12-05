@@ -1,4 +1,5 @@
 import { inferContentType, isAllowedAudioUrl } from "./index.ts";
+import { handler } from "./index.ts";
 
 function eq(actual: unknown, expected: unknown, label: string) {
   if (actual !== expected) throw new Error(label + ": expected " + expected + ", got " + actual);
@@ -17,4 +18,14 @@ Deno.test("audio content type respects real upstream types and infers extensions
   eq(inferContentType("https://cdn.saavncdn.com/a.mp4", null), "audio/mp4", "MP4");
   eq(inferContentType("https://cdn.saavncdn.com/a.bin", null), "application/octet-stream", "fallback");
   eq(inferContentType("https://cdn.saavncdn.com/a.mp3", "audio/flac"), "audio/flac", "upstream type wins");
+});
+
+
+Deno.test("proxy-audio handler rejects missing and untrusted URLs before fetch", async () => {
+  const options = await handler(new Request("https://edge.test/proxy", { method: "OPTIONS" }));
+  eq(options.status, 200, "CORS preflight");
+  const missing = await handler(new Request("https://edge.test/proxy", { method: "GET" }));
+  eq(missing.status, 400, "missing URL");
+  const blocked = await handler(new Request("https://edge.test/proxy?url=https%3A%2F%2Fevil.example%2Fa.mp3", { method: "GET" }));
+  eq(blocked.status, 403, "untrusted host");
 });
