@@ -782,11 +782,11 @@ const Index = () => {
       <div className="shrink-0 border-b border-border">
        <div className={`${CONTAINER} pt-5 pb-4 md:pt-8 md:pb-6`}>
         <h1 className="text-2xl md:text-3xl font-bold leading-tight mb-1">
-          Turn any song into an instrumental.
+          Instrumentalize any song.
           <br />
           Sing solo or with friends.
           <br />
-          <span className="text-gradient">Get scored live as you perform.</span>
+          <span className="text-gradient">Get scored live.</span>
         </h1>
         <p className="text-sm md:text-base text-muted-foreground mb-4 leading-snug">
           AI removes vocals in seconds. Lyrics light up in sync.
