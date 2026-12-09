@@ -786,7 +786,7 @@ const Index = () => {
           <br />
           Sing solo or with friends.
           <br />
-          <span className="text-gradient">Get scored while performing.</span>
+          <span className="text-gradient">Get scored live.</span>
         </h1>
         <p className="text-sm md:text-base text-muted-foreground mb-4 leading-snug">
           AI removes vocals in seconds. Lyrics light up in sync.
