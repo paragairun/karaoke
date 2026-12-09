@@ -22,6 +22,16 @@ describe('native Cast button', () => {
     await hideNativeCastButton();
     expect(mocks.plugin.hideCastButton).toHaveBeenCalledOnce();
   });
+  it('keeps native overlay updates ordered across effect cleanup and re-setup', async () => {
+    const bounds = { x: 280, y: 12, width: 40, height: 40 };
+    await Promise.all([
+      updateNativeCastButton(bounds, null, 'Loading', ''),
+      hideNativeCastButton(),
+      updateNativeCastButton(bounds, 'https://karaokeparty.in/audio/track.mp3', 'Song', 'Artist'),
+    ]);
+    expect(mocks.plugin.updateCastButton.mock.invocationCallOrder[0]).toBeLessThan(mocks.plugin.hideCastButton.mock.invocationCallOrder[0]);
+    expect(mocks.plugin.hideCastButton.mock.invocationCallOrder[0]).toBeLessThan(mocks.plugin.updateCastButton.mock.invocationCallOrder[1]);
+  });
 });
 describe('Cast event listeners', () => {
   it('subscribes to cast-session-started', async () => {
