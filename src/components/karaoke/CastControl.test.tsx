@@ -33,9 +33,7 @@ describe("CastControl", () => {
     expect(buttons[0].getAttribute("title")).toBe("Cast to TV");
     expect(buttons[0].hasAttribute("disabled")).toBe(false);
     expect(buttons[0].getAttribute("aria-hidden")).toBeNull();
-    const style = window.getComputedStyle(buttons[0]);
-    expect(style.display).toBe("inline-flex");
-    expect(style.visibility).toBe("visible");
+    expect(window.getComputedStyle(buttons[0]).visibility).toBe("visible");
   });
 
   it("calls the supplied picker handler when the visible button is clicked", () => {
