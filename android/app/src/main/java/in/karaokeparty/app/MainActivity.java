@@ -64,8 +64,8 @@ public class MainActivity extends BridgeActivity {
         // implementation. See src/lib/nativeMic.ts.
         registerPlugin(KaraokeMicPlugin.class);
 
-        // Opens the system cast picker. It cannot start mirroring itself — no
-        // app can — it only saves the person hunting through Quick Settings.
+        // The React Cast control calls this native plugin to open the
+        // official Google Cast device chooser and manage remote playback.
         registerPlugin(KaraokeCastPlugin.class);
 
         super.onCreate(savedInstanceState);
