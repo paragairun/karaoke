@@ -1,12 +1,11 @@
 package in.karaokeparty.app.cast;
+
 import android.app.Activity;
 import android.util.Log;
-import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
-import androidx.mediarouter.app.MediaRouteButton;
+
+import androidx.mediarouter.app.MediaRouteChooserDialog;
+import androidx.mediarouter.app.MediaRouteControllerDialog;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -14,7 +13,6 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.gms.cast.MediaInfo;
 import com.google.android.gms.cast.MediaMetadata;
-import com.google.android.gms.cast.framework.CastButtonFactory;
 import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
 import com.google.android.gms.cast.framework.SessionManagerListener;
@@ -22,139 +20,165 @@ import com.google.android.gms.cast.framework.SessionManagerListener;
 @CapacitorPlugin(name = "KaraokeCast")
 public class KaraokeCastPlugin extends Plugin {
     private static final String TAG = "KaraokeCast";
+
     private CastContext castContext;
     private SessionManagerListener<CastSession> sessionListener;
-    private MediaRouteButton routeButton;
     private String pendingMediaUrl;
     private String pendingTitle = "KaraokeParty";
     private String pendingArtist = "";
+    private String lastLoadedMediaUrl;
 
-    @Override public void load() {
+    @Override
+    public void load() {
         super.load();
-        try { initialiseCast(); }
-        catch (Exception e) { Log.e(TAG, "Google Cast initialisation failed", e); }
+        try {
+            initialiseCast();
+        } catch (Exception e) {
+            Log.e(TAG, "Google Cast initialisation failed", e);
+        }
     }
 
     private void initialiseCast() {
         if (castContext != null) return;
+
         castContext = CastContext.getSharedInstance(getContext());
         sessionListener = new SessionManagerListener<CastSession>() {
-            @Override public void onSessionStarted(CastSession s, String id) { loadPendingMedia(s); }
-            @Override public void onSessionResumed(CastSession s, boolean suspended) { loadPendingMedia(s); }
-            @Override public void onSessionStarting(CastSession s) {}
-            @Override public void onSessionStartFailed(CastSession s, int error) { notifyCastError("Could not connect to the selected Cast device."); }
-            @Override public void onSessionEnding(CastSession s) {}
-            @Override public void onSessionEnded(CastSession s, int error) {}
-            @Override public void onSessionResuming(CastSession s, String id) {}
-            @Override public void onSessionResumeFailed(CastSession s, int error) { notifyCastError("Could not resume the Cast session."); }
-            @Override public void onSessionSuspended(CastSession s, int reason) {}
+            @Override public void onSessionStarted(CastSession session, String sessionId) {
+                loadPendingMedia(session);
+            }
+            @Override public void onSessionResumed(CastSession session, boolean wasSuspended) {
+                lastLoadedMediaUrl = null;
+                loadPendingMedia(session);
+            }
+            @Override public void onSessionStarting(CastSession session) {}
+            @Override public void onSessionStartFailed(CastSession session, int error) {
+                notifyCastError("Could not connect to the selected Cast device.");
+            }
+            @Override public void onSessionEnding(CastSession session) {}
+            @Override public void onSessionEnded(CastSession session, int error) {
+                lastLoadedMediaUrl = null;
+            }
+            @Override public void onSessionResuming(CastSession session, String sessionId) {}
+            @Override public void onSessionResumeFailed(CastSession session, int error) {
+                notifyCastError("Could not resume the Cast session.");
+            }
+            @Override public void onSessionSuspended(CastSession session, int reason) {}
         };
         castContext.getSessionManager().addSessionManagerListener(sessionListener, CastSession.class);
     }
 
-    // The real visible SDK control occupies the reserved Cast slot in the Sing
-    // header. Its own click listener opens the official Google Cast chooser.
-    @PluginMethod public void updateCastButton(PluginCall call) {
+    /**
+     * Receives the currently selected instrumental. This is independent of the
+     * picker: the Cast control stays available while separation is in progress.
+     */
+    @PluginMethod
+    public void setMedia(PluginCall call) {
         Activity activity = getActivity();
-        if (activity == null) { call.reject("The app is not in the foreground."); return; }
-        JSObject bounds = call.getObject("bounds");
-        if (bounds == null) { call.reject("The Cast button position was not provided."); return; }
-        String url = call.getString("mediaUrl");
-        pendingMediaUrl = url != null && url.startsWith("https://") ? url : null;
-        pendingTitle = call.getString("title", "KaraokeParty");
-        pendingArtist = call.getString("artist", "");
-        final double x = bounds.optDouble("x", 0), y = bounds.optDouble("y", 0);
-        final double w = bounds.optDouble("width", 0), h = bounds.optDouble("height", 0);
+        if (activity == null) {
+            call.reject("The app is not in the foreground.");
+            return;
+        }
 
         activity.runOnUiThread(() -> {
             try {
                 initialiseCast();
-                View decorView = activity.getWindow().getDecorView();
-                if (!(decorView instanceof ViewGroup)) { call.reject("The Android window cannot host the native Cast control."); return; }
-                if (routeButton == null) {
-                    routeButton = new MediaRouteButton(activity);
-                    routeButton.setContentDescription("Cast to TV");
-                    routeButton.setMinimumWidth(0);
-                    routeButton.setMinimumHeight(0);
-                    routeButton.setPadding(0, 0, 0, 0);
-                    CastButtonFactory.setUpMediaRouteButton(activity, routeButton);
-                    // When a Cast session is already connected, the SDK button
-                    // opens its controller. Queue the newly selected song on
-                    // this same real button tap before the SDK handles it.
-                    routeButton.setOnTouchListener((view, event) -> {
-                        if (event.getAction() == MotionEvent.ACTION_UP && castContext != null) {
-                            CastSession current = castContext.getSessionManager().getCurrentCastSession();
-                            if (current != null && current.isConnected()) loadPendingMedia(current);
-                        }
-                        return false;
-                    });
-                }
-                ViewGroup decor = (ViewGroup) decorView;
-                if (routeButton.getParent() == null || routeButton.getParent() != decor) {
-                    if (routeButton.getParent() instanceof ViewGroup) ((ViewGroup) routeButton.getParent()).removeView(routeButton);
-                    FrameLayout.LayoutParams initial = new FrameLayout.LayoutParams(1, 1);
-                    initial.gravity = Gravity.TOP | Gravity.LEFT;
-                    decor.addView(routeButton, initial);
-                }
-                int[] webLoc = new int[2], decorLoc = new int[2];
-                getBridge().getWebView().getLocationOnScreen(webLoc);
-                decorView.getLocationOnScreen(decorLoc);
-                float density = getContext().getResources().getDisplayMetrics().density;
-                int left = webLoc[0] - decorLoc[0] + Math.round((float) x * density);
-                int top = webLoc[1] - decorLoc[1] + Math.round((float) y * density);
-                int width = Math.max(1, Math.round((float) w * density));
-                int height = Math.max(1, Math.round((float) h * density));
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(width, height);
-                lp.gravity = Gravity.TOP | Gravity.LEFT;
-                lp.leftMargin = left;
-                lp.topMargin = top;
-                routeButton.setLayoutParams(lp);
-                routeButton.setVisibility(View.VISIBLE);
-                routeButton.setEnabled(pendingMediaUrl != null);
-                JSObject result = new JSObject();
-                result.put("visible", true);
-                result.put("enabled", pendingMediaUrl != null);
-                call.resolve(result);
+                String url = call.getString("mediaUrl");
+                pendingMediaUrl = url != null && url.startsWith("https://") ? url : null;
+                pendingTitle = call.getString("title", "KaraokeParty");
+                pendingArtist = call.getString("artist", "");
+                if (pendingMediaUrl == null) lastLoadedMediaUrl = null;
+
+                CastSession current = castContext.getSessionManager().getCurrentCastSession();
+                if (current != null && current.isConnected()) loadPendingMedia(current);
+                call.resolve();
             } catch (Exception e) {
-                Log.e(TAG, "Unable to attach visible Google Cast button", e);
-                call.reject("Google Cast control initialisation failed: " + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+                Log.e(TAG, "Unable to update the selected Cast media", e);
+                call.reject("Unable to prepare Cast media: " + e.getMessage(), e);
             }
         });
     }
 
-    @PluginMethod public void hideCastButton(PluginCall call) {
+    /**
+     * Opens the official AndroidX route chooser/controller directly. The app's
+     * visible React button invokes this method; no native button/view is added
+     * to the WebView or Activity window.
+     */
+    @PluginMethod
+    public void openCastDialog(PluginCall call) {
         Activity activity = getActivity();
-        if (activity == null || routeButton == null) { call.resolve(); return; }
-        activity.runOnUiThread(() -> { if (routeButton != null) routeButton.setVisibility(View.GONE); call.resolve(); });
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            call.reject("The app is not in the foreground.");
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+            try {
+                initialiseCast();
+                CastSession current = castContext.getSessionManager().getCurrentCastSession();
+
+                if (current != null && current.isConnected()) {
+                    MediaRouteControllerDialog dialog = new MediaRouteControllerDialog(activity);
+                    dialog.show();
+                } else {
+                    MediaRouteChooserDialog dialog = new MediaRouteChooserDialog(activity);
+                    dialog.setRouteSelector(castContext.getMergedSelector());
+                    dialog.setTitle("Cast to");
+                    dialog.show();
+                }
+                call.resolve();
+            } catch (Exception e) {
+                Log.e(TAG, "Unable to open the Google Cast device chooser", e);
+                call.reject("Google Cast chooser failed: " + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+            }
+        });
     }
 
     private void loadPendingMedia(CastSession session) {
-        if (pendingMediaUrl == null || session == null || session.getRemoteMediaClient() == null) return;
+        if (pendingMediaUrl == null || pendingMediaUrl.equals(lastLoadedMediaUrl)
+                || session == null || session.getRemoteMediaClient() == null) {
+            return;
+        }
+
         try {
             MediaMetadata metadata = new MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK);
             metadata.putString(MediaMetadata.KEY_TITLE, pendingTitle == null ? "KaraokeParty" : pendingTitle);
-            if (pendingArtist != null && !pendingArtist.isEmpty()) metadata.putString(MediaMetadata.KEY_ARTIST, pendingArtist);
-            MediaInfo info = new MediaInfo.Builder(pendingMediaUrl)
-                .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED).setContentType("audio/mpeg").setMetadata(metadata).build();
-            session.getRemoteMediaClient().load(info, true);
-            pendingMediaUrl = null;
-            JSObject event = new JSObject(); event.put("connected", true);
+            if (pendingArtist != null && !pendingArtist.isEmpty()) {
+                metadata.putString(MediaMetadata.KEY_ARTIST, pendingArtist);
+            }
+
+            MediaInfo mediaInfo = new MediaInfo.Builder(pendingMediaUrl)
+                    .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+                    .setContentType("audio/mpeg")
+                    .setMetadata(metadata)
+                    .build();
+
+            session.getRemoteMediaClient().load(mediaInfo, true);
+            lastLoadedMediaUrl = pendingMediaUrl;
+
+            JSObject event = new JSObject();
+            event.put("connected", true);
             notifyListeners("castSessionStarted", event);
         } catch (Exception e) {
-            Log.e(TAG, "Unable to load backing track on Cast device", e);
+            Log.e(TAG, "Unable to load the backing track on the Cast device", e);
             notifyCastError("The TV connected, but the backing track could not be played.");
         }
     }
 
     private void notifyCastError(String message) {
-        JSObject event = new JSObject(); event.put("message", message); notifyListeners("castError", event);
+        JSObject event = new JSObject();
+        event.put("message", message);
+        notifyListeners("castError", event);
     }
 
-    @Override protected void handleOnDestroy() {
+    @Override
+    protected void handleOnDestroy() {
         try {
-            if (castContext != null && sessionListener != null) castContext.getSessionManager().removeSessionManagerListener(sessionListener, CastSession.class);
-            if (routeButton != null && routeButton.getParent() instanceof ViewGroup) ((ViewGroup) routeButton.getParent()).removeView(routeButton);
-        } catch (Exception e) { Log.w(TAG, "Cast cleanup failed", e); }
+            if (castContext != null && sessionListener != null) {
+                castContext.getSessionManager().removeSessionManagerListener(sessionListener, CastSession.class);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Cast session listener cleanup failed", e);
+        }
         super.handleOnDestroy();
     }
 }
