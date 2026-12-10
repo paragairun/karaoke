@@ -23,7 +23,7 @@ async function loadPlugin(): Promise<KaraokeCastPlugin | null> {
 }
 
 // Keep media updates, dialog requests and listener registration ordered across
-// React effects and user taps. There is no native view to show/hide or position.
+// React effects and user taps.
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   const result = operationQueue.then(operation, operation);
   operationQueue = result.then(() => undefined, () => undefined);
