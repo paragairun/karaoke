@@ -2,6 +2,7 @@ package in.karaokeparty.app.cast;
 
 import android.app.Activity;
 import android.util.Log;
+import android.view.ContextThemeWrapper;
 
 import androidx.mediarouter.app.MediaRouteChooserDialog;
 import androidx.mediarouter.app.MediaRouteControllerDialog;
@@ -16,6 +17,8 @@ import com.google.android.gms.cast.MediaMetadata;
 import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
 import com.google.android.gms.cast.framework.SessionManagerListener;
+
+import in.karaokeparty.app.R;
 
 @CapacitorPlugin(name = "KaraokeCast")
 public class KaraokeCastPlugin extends Plugin {
@@ -116,11 +119,12 @@ public class KaraokeCastPlugin extends Plugin {
                 initialiseCast();
                 CastSession current = castContext.getSessionManager().getCurrentCastSession();
 
+                ContextThemeWrapper dialogContext = new ContextThemeWrapper(activity, R.style.AppTheme_NoActionBar);
                 if (current != null && current.isConnected()) {
-                    MediaRouteControllerDialog dialog = new MediaRouteControllerDialog(activity);
+                    MediaRouteControllerDialog dialog = new MediaRouteControllerDialog(dialogContext);
                     dialog.show();
                 } else {
-                    MediaRouteChooserDialog dialog = new MediaRouteChooserDialog(activity);
+                    MediaRouteChooserDialog dialog = new MediaRouteChooserDialog(dialogContext);
                     dialog.setRouteSelector(castContext.getMergedSelector());
                     dialog.setTitle("Cast to");
                     dialog.show();
