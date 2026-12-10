@@ -105,7 +105,7 @@ import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { setMediaSession, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
 import { holdAutoReload } from "@/lib/appVersion";
-import { updateNativeCastButton, hideNativeCastButton, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
+import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { Link } from "react-router-dom";
 
@@ -369,47 +369,32 @@ const Sing = () => {
 
   const compactLayout = shortLandscape;
 
-  // Android uses the official Google Cast SDK button in the header slot.
-  // This web button is only a geometry anchor; it is never clickable or visible.
+  // The Android app renders the visible Cast control in React. The native
+  // plugin owns discovery, the device chooser, sessions and remote playback.
+  // The control is available even while instrumental separation is running.
   const [canCast, setCanCast] = useState(false);
   useEffect(() => { setCanCast(Capacitor.isNativePlatform()); }, []);
 
   useEffect(() => {
     if (!canCast) return;
-    let disposed = false;
-    let observer: ResizeObserver | null = null;
-    const sync = () => {
-      const anchor = document.querySelector<HTMLButtonElement>('[data-native-cast-anchor]');
-      if (!anchor || disposed) return;
-      const r = anchor.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return;
-      void updateNativeCastButton(
-        { x: r.left, y: r.top, width: r.width, height: r.height },
-        separatedAudio?.instrumentalUrl ?? null,
-        track?.title ?? 'KaraokeParty',
-        track?.artist ?? '',
-      ).catch(error => console.error('[cast] Native Cast control setup failed:', error));
-    };
-    sync();
-    const anchor = document.querySelector<HTMLButtonElement>('[data-native-cast-anchor]');
-    const header = anchor?.closest('header');
-    if (anchor && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(sync);
-      observer.observe(anchor);
-      if (header) observer.observe(header);
-    }
-    window.addEventListener('resize', sync);
-    window.addEventListener('orientationchange', sync);
-    window.addEventListener('scroll', sync, true);
-    return () => {
-      disposed = true;
-      observer?.disconnect();
-      window.removeEventListener('resize', sync);
-      window.removeEventListener('orientationchange', sync);
-      window.removeEventListener('scroll', sync, true);
-      void hideNativeCastButton().catch(error => console.warn('[cast] Native Cast control cleanup failed:', error));
-    };
+    void setNativeCastMedia(
+      separatedAudio?.instrumentalUrl ?? null,
+      track?.title ?? 'KaraokeParty',
+      track?.artist ?? '',
+    ).catch(error => console.error('[cast] Native media update failed:', error));
   }, [canCast, separatedAudio?.instrumentalUrl, track?.title, track?.artist]);
+
+  const handleCast = useCallback(async () => {
+    try {
+      await openNativeCastDialog();
+    } catch (error) {
+      toast({
+        title: 'Unable to open Cast',
+        description: error instanceof Error ? error.message : 'Google Cast could not be opened.',
+        variant: 'destructive',
+      });
+    }
+  }, [toast]);
 
   // Once the TV accepts the Cast session, stop phone playback to avoid hearing
   // the same backing track from both the phone and TV.
@@ -1555,17 +1540,14 @@ const Sing = () => {
           <h1 className="font-semibold text-sm truncate">{track?.title || 'Loading...'}</h1>
           <p className="text-xs text-muted-foreground truncate">{track?.artist}</p>
         </div>
-        {/* The Android SDK overlays its real, visible Cast button in this reserved slot. */}
+        {/* Visible app control; the native plugin opens the Android Cast dialog. */}
         {canCast && (
           <Button
             variant="ghost"
             size="icon"
-            data-native-cast-anchor
+            onClick={handleCast}
             title="Cast to TV"
             aria-label="Cast to TV"
-            aria-hidden="true"
-            tabIndex={-1}
-            className="opacity-0 pointer-events-none"
           >
             <Cast className="w-5 h-5" />
           </Button>

@@ -1,12 +1,12 @@
-// Native Google Cast bridge. The website remains independent of the Android plugin.
+// Native Android Google Cast bridge. The website never loads this plugin.
 interface CastEvent { connected?: boolean; message?: string; }
 interface CastListenerHandle { remove(): Promise<void>; }
-interface CastButtonBounds { x: number; y: number; width: number; height: number; }
 interface KaraokeCastPlugin {
-  updateCastButton(options: { bounds: CastButtonBounds; mediaUrl: string | null; title: string; artist: string }): Promise<{ visible: boolean; enabled: boolean }>;
-  hideCastButton(): Promise<void>;
+  setMedia(options: { mediaUrl: string | null; title: string; artist: string }): Promise<void>;
+  openCastDialog(): Promise<void>;
   addListener(eventName: 'castSessionStarted' | 'castError', listener: (event: CastEvent) => void): Promise<CastListenerHandle>;
 }
+
 let plugin: KaraokeCastPlugin | null = null;
 let operationQueue: Promise<unknown> = Promise.resolve();
 
@@ -17,32 +17,39 @@ async function loadPlugin(): Promise<KaraokeCastPlugin | null> {
     if (!Capacitor.isNativePlatform()) return null;
     plugin = registerPlugin<KaraokeCastPlugin>('KaraokeCast');
     return plugin;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
-// Native calls must retain invocation order. Sing updates the native overlay
-// when its track metadata changes and hides it during effect cleanup. Without
-// serialization, an older asynchronous hide can finish after the newer show
-// and leave the Cast icon missing until another layout event occurs.
+// Keep media updates, dialog requests and listener registration ordered across
+// React effects and user taps.
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   const result = operationQueue.then(operation, operation);
   operationQueue = result.then(() => undefined, () => undefined);
   return result;
 }
 
-export async function updateNativeCastButton(bounds: CastButtonBounds, mediaUrl: string | null, title: string, artist: string): Promise<void> {
+export async function setNativeCastMedia(mediaUrl: string | null, title: string, artist: string): Promise<void> {
   await enqueue(async () => {
     const p = await loadPlugin();
     if (!p) return;
-    await p.updateCastButton({ bounds, mediaUrl: mediaUrl?.startsWith('https://') ? mediaUrl : null, title, artist });
+    await p.setMedia({
+      mediaUrl: mediaUrl?.startsWith('https://') ? mediaUrl : null,
+      title,
+      artist,
+    });
   });
 }
-export async function hideNativeCastButton(): Promise<void> {
+
+export async function openNativeCastDialog(): Promise<void> {
   await enqueue(async () => {
     const p = await loadPlugin();
-    if (p) await p.hideCastButton();
+    if (!p) throw new Error('Google Cast is unavailable in this Android app build. Update the app and try again.');
+    await p.openCastDialog();
   });
 }
+
 export async function addCastSessionListener(listener: (event: CastEvent) => void): Promise<CastListenerHandle | null> {
   return enqueue(async () => {
     const p = await loadPlugin();
@@ -50,6 +57,7 @@ export async function addCastSessionListener(listener: (event: CastEvent) => voi
     try { return await p.addListener('castSessionStarted', listener); } catch { return null; }
   });
 }
+
 export async function addCastErrorListener(listener: (event: CastEvent) => void): Promise<CastListenerHandle | null> {
   return enqueue(async () => {
     const p = await loadPlugin();
