@@ -89,8 +89,10 @@ vi.mock("@/lib/native", () => ({
   shareImageNative: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/nativeCast", () => ({
-  updateNativeCastButton: vi.fn(), hideNativeCastButton: vi.fn(),
-  addCastSessionListener: vi.fn(() => vi.fn()), addCastErrorListener: vi.fn(() => vi.fn()),
+  setNativeCastMedia: vi.fn(async () => undefined),
+  openNativeCastDialog: vi.fn(async () => undefined),
+  addCastSessionListener: vi.fn(async () => ({ remove: vi.fn(async () => undefined) })),
+  addCastErrorListener: vi.fn(async () => ({ remove: vi.fn(async () => undefined) })),
 }));
 vi.mock("@/lib/audioPermissions", () => ({
   setMediaSession: vi.fn(), getAudioRoutingInfo: vi.fn(() => ({})),
