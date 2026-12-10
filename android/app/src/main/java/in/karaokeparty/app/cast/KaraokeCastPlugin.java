@@ -102,9 +102,8 @@ public class KaraokeCastPlugin extends Plugin {
     }
 
     /**
-     * Opens the official AndroidX route chooser/controller directly. The app's
-     * visible React button invokes this method; no native button/view is added
-     * to the WebView or Activity window.
+     * Opens the official AndroidX route chooser/controller from the app's
+     * Cast control.
      */
     @PluginMethod
     public void openCastDialog(PluginCall call) {
