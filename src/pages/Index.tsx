@@ -691,6 +691,46 @@ const Index = () => {
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className="min-h-[100dvh] bg-background flex flex-col">
+      {/* Android beta-tester ticker — shown at the very top of the homepage. */}
+      <section
+        aria-label="Android app beta testing invitation"
+        className="shrink-0 overflow-hidden border-b border-primary/20 bg-gradient-to-r from-fuchsia-600 via-violet-600 to-indigo-600 text-white"
+      >
+        <div className={`${CONTAINER} flex min-h-11 items-center gap-3 py-2`}>
+          <span className="shrink-0 rounded-full border border-white/30 bg-white/15 px-2 py-0.5 text-[0.625rem] font-bold uppercase tracking-wider">
+            Android beta
+          </span>
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <div className="kp-beta-ticker whitespace-nowrap text-xs font-medium sm:text-sm">
+              <span>Want to become a KaraokeParty Android beta tester? Help us test the app and share your feedback.</span>
+              <span aria-hidden="true" className="px-8">•</span>
+              <span aria-hidden="true">Want to become a KaraokeParty Android beta tester? Help us test the app and share your feedback.</span>
+            </div>
+          </div>
+          <a
+            href="https://groups.google.com/u/0/g/india-android-app-testers/c/llvXIN-9p1o"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-violet-700 shadow-sm transition hover:bg-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            Join Google Group <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+        <style>{`
+          @keyframes kp-beta-ticker {
+            from { transform: translateX(0); }
+            to { transform: translateX(-50%); }
+          }
+          .kp-beta-ticker {
+            display: inline-flex;
+            width: max-content;
+            animation: kp-beta-ticker 28s linear infinite;
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .kp-beta-ticker { animation: none; }
+          }
+        `}</style>
+      </section>
 
       {/* Leave confirmation while separation is in progress */}
       <AlertDialog open={showLeaveConfirm} onOpenChange={setShowLeaveConfirm}>
