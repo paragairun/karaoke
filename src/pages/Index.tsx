@@ -691,6 +691,23 @@ const Index = () => {
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className="min-h-[100dvh] bg-background flex flex-col">
+      {/* Android beta-tester invitation — shown at the very top of the homepage. */}
+      <div className="shrink-0 border-b border-primary/20 bg-primary/5">
+        <div className={`${CONTAINER} flex flex-col sm:flex-row sm:items-center sm:justify-center gap-1.5 sm:gap-3 py-2 text-center text-xs sm:text-sm`}>
+          <p className="text-foreground">
+            <span className="font-semibold">Want to become an Android beta tester?</span>
+            <span className="text-muted-foreground"> Help us test KaraokeParty and try out the app.</span>
+          </p>
+          <a
+            href="https://groups.google.com/u/0/g/india-android-app-testers"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-1 font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm shrink-0"
+          >
+            Join the Google Group <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
 
       {/* Leave confirmation while separation is in progress */}
       <AlertDialog open={showLeaveConfirm} onOpenChange={setShowLeaveConfirm}>
