@@ -7,61 +7,49 @@ interface KaraokeCastPlugin {
   addListener(eventName: 'castSessionStarted' | 'castError', listener: (event: CastEvent) => void): Promise<CastListenerHandle>;
 }
 
-let plugin: KaraokeCastPlugin | null = null;
-let operationQueue: Promise<unknown> = Promise.resolve();
+let pluginPromise: Promise<KaraokeCastPlugin | null> | null = null;
 
-async function loadPlugin(): Promise<KaraokeCastPlugin | null> {
-  if (plugin) return plugin;
-  try {
-    const { registerPlugin, Capacitor } = await import('@capacitor/core');
-    if (!Capacitor.isNativePlatform()) return null;
-    plugin = registerPlugin<KaraokeCastPlugin>('KaraokeCast');
-    return plugin;
-  } catch {
-    return null;
-  }
-}
-
-// Keep media updates, dialog requests and listener registration ordered across
-// React effects and user taps.
-function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-  const result = operationQueue.then(operation, operation);
-  operationQueue = result.then(() => undefined, () => undefined);
-  return result;
+function loadPlugin(): Promise<KaraokeCastPlugin | null> {
+  if (pluginPromise) return pluginPromise;
+  pluginPromise = (async () => {
+    try {
+      const { registerPlugin, Capacitor } = await import('@capacitor/core');
+      if (!Capacitor.isNativePlatform()) return null;
+      return registerPlugin<KaraokeCastPlugin>('KaraokeCast');
+    } catch {
+      return null;
+    }
+  })();
+  return pluginPromise;
 }
 
 export async function setNativeCastMedia(mediaUrl: string | null, title: string, artist: string): Promise<void> {
-  await enqueue(async () => {
-    const p = await loadPlugin();
-    if (!p) return;
-    await p.setMedia({
-      mediaUrl: mediaUrl?.startsWith('https://') ? mediaUrl : null,
-      title,
-      artist,
-    });
+  const p = await loadPlugin();
+  if (!p) return;
+  await p.setMedia({
+    mediaUrl: mediaUrl?.startsWith('https://') ? mediaUrl : null,
+    title,
+    artist,
   });
 }
 
 export async function openNativeCastDialog(): Promise<void> {
-  await enqueue(async () => {
-    const p = await loadPlugin();
-    if (!p) throw new Error('Google Cast is unavailable in this Android app build. Update the app and try again.');
-    await p.openCastDialog();
-  });
+  // Do not queue this behind media updates or listener registration. Opening
+  // the device picker is a direct user action and must never wait for a
+  // background setMedia call to settle.
+  const p = await loadPlugin();
+  if (!p) throw new Error('Google Cast is unavailable in this Android app build.');
+  await p.openCastDialog();
 }
 
 export async function addCastSessionListener(listener: (event: CastEvent) => void): Promise<CastListenerHandle | null> {
-  return enqueue(async () => {
-    const p = await loadPlugin();
-    if (!p) return null;
-    try { return await p.addListener('castSessionStarted', listener); } catch { return null; }
-  });
+  const p = await loadPlugin();
+  if (!p) return null;
+  try { return await p.addListener('castSessionStarted', listener); } catch { return null; }
 }
 
 export async function addCastErrorListener(listener: (event: CastEvent) => void): Promise<CastListenerHandle | null> {
-  return enqueue(async () => {
-    const p = await loadPlugin();
-    if (!p) return null;
-    try { return await p.addListener('castError', listener); } catch { return null; }
-  });
+  const p = await loadPlugin();
+  if (!p) return null;
+  try { return await p.addListener('castError', listener); } catch { return null; }
 }

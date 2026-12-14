@@ -45,9 +45,17 @@ describe('native Cast bridge', () => {
     });
   });
 
-  it('opens the native Cast chooser independently of media readiness', async () => {
+  it('opens the native Cast chooser without waiting for a pending media update', async () => {
+    let finishMediaUpdate!: () => void;
+    mocks.plugin.setMedia.mockReturnValue(new Promise<void>((resolve) => { finishMediaUpdate = resolve; }));
+
+    const mediaUpdate = setNativeCastMedia('https://karaokeparty.in/audio/backing-track.mp3', 'Song', 'Artist');
+    await Promise.resolve();
     await openNativeCastDialog();
+
     expect(mocks.plugin.openCastDialog).toHaveBeenCalledOnce();
+    finishMediaUpdate();
+    await mediaUpdate;
   });
 
   it('subscribes to Cast session-started events', async () => {
