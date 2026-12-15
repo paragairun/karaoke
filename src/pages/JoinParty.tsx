@@ -107,9 +107,9 @@ export default function JoinParty() {
             <div className="w-14 h-14 rounded-2xl gradient-primary flex items-center justify-center mb-3">
               <Users className="w-7 h-7 text-primary-foreground" />
             </div>
-            <h1 className="text-xl font-semibold">Join a party</h1>
+            <h1 className="text-xl font-semibold">Join Party</h1>
             <p className="text-sm text-muted-foreground text-center mt-1">
-              Use your phone to queue songs — take the host's device when it's your turn to sing
+              Use your phone to queue songs and check the leaderboard
             </p>
           </div>
 
@@ -117,13 +117,12 @@ export default function JoinParty() {
           <div className="bg-muted/50 rounded-xl p-3 mb-5 space-y-1.5">
             <p className="text-xs font-medium">How joining works</p>
             {[
-              'Enter the 4-letter code your host shared with you',
-              'Pick your name from the party list so songs land on your turn',
+              'Enter the 4-letter code shared by the host',
               'Browse and queue songs from your phone',
-              'When it\'s your turn, walk up and take the host\'s device to sing',
-              'Your score posts to the party leaderboard live',
-            ].map(line => (
-              <p key={line} className="text-xs text-muted-foreground">· {line}</p>
+              <>When it's your turn, use the host's device to sing</>,
+              'Your score updates to the leaderboard live. Check the leaderboard on your device.',
+            ].map((line, index) => (
+              <p key={index} className="text-xs text-muted-foreground">· {line}</p>
             ))}
           </div>
 
@@ -151,13 +150,6 @@ export default function JoinParty() {
               </Button>
             ) : (
               <>
-                <div className="flex items-start gap-2 text-xs text-muted-foreground bg-muted/50 rounded-xl p-3">
-                  <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <p>
-                    Sign in to join — it keeps your scores on your account and on the
-                    party leaderboard. Your code stays filled in.
-                  </p>
-                </div>
                 <Link
                   to="/auth"
                   state={{ from: '/party/join' }}
