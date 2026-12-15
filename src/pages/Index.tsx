@@ -872,15 +872,15 @@ const Index = () => {
             </div>
             <div className="grid grid-cols-2 gap-3">
               {[
-                { to: '/party/host', icon: '🎉', label: 'Host Party', sub: 'Start the stage', hover: 'hover:bg-purple-500/10' },
-                { to: '/party/join', icon: '👥', label: 'Join Party', sub: 'Enter a code', hover: 'hover:bg-green-500/10' },
-              ].map(({ to, icon, label, sub, hover }) => (
+                { to: '/party/host', icon: '🎉', label: 'Host Party', sub: 'Start the stage' },
+                { to: '/party/join', icon: '👥', label: 'Join Party', sub: 'Enter the code' },
+              ].map(({ to, icon, label, sub }) => (
                 <Link key={label} to={to} className="rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                  <div className={`h-full min-h-28 p-4 md:p-5 flex flex-col justify-center gap-2 rounded-xl border border-border bg-background ${hover} transition-colors cursor-pointer`}>
+                  <div className="h-full min-h-28 p-4 md:p-5 flex flex-col justify-center gap-2 rounded-xl border border-transparent gradient-primary text-primary-foreground hover:brightness-110 transition-[filter] cursor-pointer">
                     <span className="text-2xl">{icon}</span>
                     <div>
                       <p className="text-sm font-medium">{label}</p>
-                      <p className="text-xs text-muted-foreground">{sub}</p>
+                      <p className="text-xs text-primary-foreground/80">{sub}</p>
                     </div>
                   </div>
                 </Link>
