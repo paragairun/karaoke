@@ -750,15 +750,51 @@ const Index = () => {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* ── Header ── */}
+      {/* ── Header: logo, central search, and navigation ── */}
       <header className="border-b border-border shrink-0">
-        <div className={`${CONTAINER} flex items-center justify-between py-3`}>
-        <Link to="/" className="flex items-center gap-2">
+        <div className={`${CONTAINER} flex flex-wrap lg:flex-nowrap items-center gap-3 py-2`}>
+        <Link to="/" className="flex items-center gap-2 shrink-0">
           <img src="/app-icon.png" alt="KaraokeParty" className="w-8 h-8 rounded-lg" />
-          {/* Text hidden below 360px (the logo stays) so the header fits the narrowest phones. */}
           <span className="text-base font-semibold max-[359px]:hidden">KaraokeParty.in</span>
         </Link>
-        <div className="flex items-center gap-1">
+        <div className="order-3 lg:order-none flex min-w-0 w-full lg:flex-1 lg:max-w-[42rem] items-center gap-2 lg:mx-auto">
+          <div className="relative flex-1 min-w-0">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input
+              ref={searchInputRef}
+              type="text"
+              placeholder="Search"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className={`pl-9 h-10 rounded-full bg-muted border-border text-sm ${voiceSupported ? 'pr-11' : ''}`}
+            />
+            {voiceSupported && (
+              <button
+                type="button"
+                onClick={handleVoiceSearch}
+                aria-label={listening ? 'Stop listening' : 'Search by voice'}
+                aria-pressed={listening}
+                title={listening ? 'Listening — tap to stop' : 'Search by voice'}
+                className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  listening ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Mic className={`w-4 h-4 ${listening ? 'animate-pulse' : ''}`} />
+              </button>
+            )}
+          </div>
+          <Button
+            onClick={handleSearch}
+            disabled={isLoading || !query.trim()}
+            size="icon"
+            aria-label="Search songs"
+            className="gradient-primary text-primary-foreground h-10 w-10 rounded-full shrink-0"
+          >
+            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+          </Button>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {/* Plain <a>, not React Router's <Link>: /blog/ is a set of static
               HTML pages (public/blog/, for SEO), not an app route, so it needs
               a real page navigation. */}
@@ -818,82 +854,40 @@ const Index = () => {
         </div>
       </header>
 
-      {/* ── Hero ── */}
-      <div className="shrink-0 border-b border-border">
-       <div className={`${CONTAINER} pt-5 pb-4 md:pt-8 md:pb-6`}>
-        <h1 className="text-2xl md:text-3xl font-bold leading-tight mb-1">
-          Instrumentalize any song.
-          <br />
-          Sing solo or with friends.
-          <br />
-          <span className="text-gradient">Get scored LIVE.</span>
-        </h1>
-        <p className="text-sm md:text-base text-muted-foreground mb-4 leading-snug">
-          AI removes vocals in seconds. Lyrics light up in sync.
-        </p>
-
-        {/* Search */}
-        <div className="flex gap-2 mb-3">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              ref={searchInputRef}
-              type="text"
-              placeholder="Search a song to sing..."
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className={`pl-9 h-11 rounded-full bg-muted border-border text-sm ${voiceSupported ? 'pr-11' : ''}`}
-            />
-            {voiceSupported && (
-              <button
-                type="button"
-                onClick={handleVoiceSearch}
-                aria-label={listening ? 'Stop listening' : 'Search by voice'}
-                aria-pressed={listening}
-                title={listening ? 'Listening — tap to stop' : 'Search by voice'}
-                className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                  listening ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <Mic className={`w-4 h-4 ${listening ? 'animate-pulse' : ''}`} />
-              </button>
-            )}
-          </div>
-          <Button
-            onClick={handleSearch}
-            disabled={isLoading || !query.trim()}
-            size="icon"
-            className="gradient-primary text-primary-foreground h-11 w-11 rounded-full shrink-0"
-          >
-            {isLoading
-              ? <Loader2 className="w-4 h-4 animate-spin" />
-              : <Search className="w-4 h-4" />}
-          </Button>
-        </div>
-       </div>
-      </div>
-
-      {/* ── Mode grid (shown when no search results) ── */}
+      {/* ── Hero and party actions ── */}
       {!hasSearched && (
-        <div className={`${CONTAINER} grid grid-cols-2 gap-3 py-4 shrink-0`}>
-          {[
-            // Full class names written out so Tailwind generates them
-            // (a runtime-built `hover:${color}` is never generated).
-            { to: '/party/host', icon: '🎉', label: 'Host a party', sub: 'Start the stage', hover: 'hover:bg-purple-500/10' },
-            { to: '/party/join', icon: '👥', label: 'Join a party', sub: 'Enter a code', hover: 'hover:bg-green-500/10' },
-          ].map(({ to, icon, label, sub, hover }) => (
-            <Link key={label} to={to} className="rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-              <div className={`h-full p-4 md:p-5 flex flex-col gap-2 rounded-xl border border-border bg-background ${hover} transition-colors cursor-pointer`}>
-                <span className="text-2xl">{icon}</span>
-                <div>
-                  <p className="text-sm font-medium">{label}</p>
-                  <p className="text-xs text-muted-foreground">{sub}</p>
-                </div>
-              </div>
-            </Link>
-          ))}
-        </div>
+        <section className="shrink-0 border-b border-border">
+          <div className={`${CONTAINER} grid grid-cols-1 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1.4fr)] items-center gap-6 py-5 md:py-7`}>
+            <div>
+              <h1 className="text-2xl md:text-3xl font-bold leading-tight mb-1">
+                Instrumentalize any song.
+                <br />
+                Sing solo or with friends.
+                <br />
+                <span className="text-gradient">Get scored LIVE.</span>
+              </h1>
+              <p className="text-sm md:text-base text-muted-foreground leading-snug">
+                AI removes vocals in seconds. Lyrics light up in sync.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                { to: '/party/host', icon: '🎉', label: 'Host a party', sub: 'Start the stage', hover: 'hover:bg-purple-500/10' },
+                { to: '/party/join', icon: '👥', label: 'Join a party', sub: 'Enter a code', hover: 'hover:bg-green-500/10' },
+              ].map(({ to, icon, label, sub, hover }) => (
+                <Link key={label} to={to} className="rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                  <div className={`h-full min-h-28 p-4 md:p-5 flex flex-col justify-center gap-2 rounded-xl border border-border bg-background ${hover} transition-colors cursor-pointer`}>
+                    <span className="text-2xl">{icon}</span>
+                    <div>
+                      <p className="text-sm font-medium">{label}</p>
+                      <p className="text-xs text-muted-foreground">{sub}</p>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* ── Most played on the platform (shown when no search results) ── */}
