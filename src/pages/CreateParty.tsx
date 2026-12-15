@@ -143,10 +143,10 @@ export default function CreateParty() {
           <div className="bg-muted/50 rounded-xl p-3 mb-5 space-y-1.5">
             <p className="text-xs font-medium">How hosting works</p>
             {[
-              <>Share the 4-letter code — friends join with their own phones via '<strong>Join Party</strong>' option</>,
-              <>Each person queues a song for themselves</>,
+              <>Share the 4-letter code — friends join via '<strong>Join Party</strong>'</>,
+              <>Each friend queues a song for themselves</>,
               <>When it's their turn, they use this device to sing</>,
-              <>Customized leaderboard updates live on the <strong>join a party</strong> device</>,
+              <>Customized leaderboard updates live on the '<strong>Join Party</strong>' device</>,
             ].map((line, index) => (
               <p key={index} className="text-xs text-muted-foreground">· {line}</p>
             ))}
