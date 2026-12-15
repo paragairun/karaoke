@@ -26,7 +26,7 @@ import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, Users, Loader2, Lock } from "lucide-react";
+import { ArrowLeft, Users, Loader2 } from "lucide-react";
 
 // Survives the sign-in redirect so a typed code is not lost.
 const PENDING_CODE_KEY = 'kp_pending_join_code';
