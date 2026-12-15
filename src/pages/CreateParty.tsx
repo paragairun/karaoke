@@ -133,11 +133,9 @@ export default function CreateParty() {
             <div className="w-14 h-14 rounded-2xl gradient-primary flex items-center justify-center mb-3">
               <Mic className="w-7 h-7 text-primary-foreground" />
             </div>
-            <h1 className="text-xl font-semibold">Host a party</h1>
+            <h1 className="text-xl font-semibold">Host Party</h1>
             <p className="text-sm text-muted-foreground text-center mt-1">
-              {user
-                ? 'This device is the karaoke mic. Everyone takes turns singing on it.'
-                : 'Sign in to host. This device becomes the shared mic everyone sings on.'}
+              Use this device as the <strong>shared mic</strong> for each person to sing.
             </p>
           </div>
 
@@ -145,13 +143,12 @@ export default function CreateParty() {
           <div className="bg-muted/50 rounded-xl p-3 mb-5 space-y-1.5">
             <p className="text-xs font-medium">How hosting works</p>
             {[
-              'Add everyone\'s name so songs can be assigned to the right singer',
-              'You get a 4-letter code to share — friends join on their own phones',
-              'Each person picks their name, then queues songs for their turn',
-              'When it\'s someone\'s turn, they take this device and sing',
-              'Scores and the leaderboard update live for everyone to see',
-            ].map(line => (
-              <p key={line} className="text-xs text-muted-foreground">· {line}</p>
+              <>Share the 4-letter code — friends join with their own phones via '<strong>Join Party</strong>' option</>,
+              <>Each person queues a song for themselves</>,
+              <>When it's their turn, they use this device to sing</>,
+              <>Customized leaderboard updates live on the <strong>join a party</strong> device</>,
+            ].map((line, index) => (
+              <p key={index} className="text-xs text-muted-foreground">· {line}</p>
             ))}
           </div>
 
@@ -245,9 +242,6 @@ export default function CreateParty() {
             </div>
           ) : (
             <div className="space-y-3">
-              <p className="text-xs text-center text-muted-foreground bg-muted/50 rounded-xl p-3">
-                You'll be brought right back here after signing in — your party setup won't be lost.
-              </p>
               <Link
                 to="/auth"
                 state={{ from: '/party/host' }}
