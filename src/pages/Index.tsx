@@ -867,7 +867,7 @@ const Index = () => {
                 <span className="text-gradient">Get scored LIVE.</span>
               </h1>
               <p className="text-sm md:text-base text-muted-foreground leading-snug">
-                AI removes vocals in seconds. Lyrics light up in sync.
+                AI separates vocals. Lyrics light up in sync.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
