@@ -92,5 +92,10 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
 
+      - name: Deploy send-android-push
+        run: supabase functions deploy send-android-push --no-verify-jwt --yes --remote="${{ secrets.SUPABASE_PROJECT_ID }}"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
       - name: Done
-        run: echo "All 5 edge functions deployed successfully to project ${{ secrets.SUPABASE_PROJECT_ID }}"
+        run: echo "All 6 edge functions deployed successfully to project ${{ secrets.SUPABASE_PROJECT_ID }}"
