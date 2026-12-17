@@ -30,3 +30,6 @@ verify_jwt = false
 
 [functions.song-attempts]
 verify_jwt = false
+
+[functions.process-android-notifications]
+verify_jwt = false
