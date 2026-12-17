@@ -37,6 +37,7 @@ import { ThemeProvider } from "@/hooks/useTheme";
 import { AuthCallbackGate } from "@/components/AuthCallbackGate";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { useExitGuard } from "@/hooks/useExitGuard";
+import { AndroidPushRegistration } from "@/components/AndroidPushRegistration";
 
 // Legacy #/ links -> clean paths, before the router reads the URL.
 // "/#/party/AB12/queue" becomes "/party/AB12/queue". OAuth returns
@@ -181,6 +182,7 @@ const App = () => (
     <ThemeProvider>
       <AuthProvider>
         <AutoRefresh />
+        <AndroidPushRegistration />
         <Toaster />
         <AuthCallbackGate>
           <BrowserRouter>
