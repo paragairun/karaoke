@@ -74,17 +74,6 @@ jobs:
           echo "name=${NAME}" >> "$GITHUB_OUTPUT"
           echo "Version ${NAME} (versionCode ${CODE})"
 
-      - name: Restore Firebase Android configuration
-        env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${GOOGLE_SERVICES_JSON_BASE64}" ]]; then
-            echo "::error::Add GOOGLE_SERVICES_JSON_BASE64 to GitHub Actions secrets (base64-encoded android/app/google-services.json)."; exit 1
-          fi
-          printf "%s" "${GOOGLE_SERVICES_JSON_BASE64}" | base64 --decode > android/app/google-services.json
-          jq -e '[.client[] | select(.client_info.android_client_info.package_name == "in.karaokeparty.app")] | length == 1' android/app/google-services.json >/dev/null
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
@@ -212,9 +201,9 @@ jobs:
             -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
             -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
 
-      - name: Clean up signing and Firebase credentials
+      - name: Clean up keystore
         if: always()
-        run: rm -f android/app/release.keystore android/app/google-services.json
+        run: rm -f android/app/release.keystore
 
       - name: Inspect the finished bundle
         env:

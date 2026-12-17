@@ -11,7 +11,6 @@ import com.getcapacitor.BridgeActivity;
 
 import in.karaokeparty.app.cast.KaraokeCastPlugin;
 import in.karaokeparty.app.mic.KaraokeMicPlugin;
-import in.karaokeparty.app.push.KaraokePushPlugin;
 
 // =============================================================================
 // MainActivity.java — KaraokeParty
@@ -68,7 +67,6 @@ public class MainActivity extends BridgeActivity {
         // The React Cast control calls this native plugin to open the
         // official Google Cast device chooser and manage remote playback.
         registerPlugin(KaraokeCastPlugin.class);
-        registerPlugin(KaraokePushPlugin.class);
 
         super.onCreate(savedInstanceState);
 
