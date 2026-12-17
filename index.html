@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!--
+      Cache-control meta tags — ask the browser to never cache this HTML
+      document at all. Placed FIRST in <head>, before anything else,
+      since some browsers only honor http-equiv cache directives if they
+      appear early in the document.
+
+      WHY THIS MATTERS: every deploy gives the app's JS files new hashed
+      filenames (e.g. Sing-3d0x4T3D.js -> Sing-a8Kx91Qz.js). If a browser
+      (or an intermediate cache, e.g. some ISP-level caching in India)
+      serves a STALE copy of this index.html after a new deploy, it will
+      reference JS chunk filenames that no longer exist on the server —
+      causing "Failed to fetch dynamically imported module" errors that
+      persist across normal visits, not just one open tab.
+
+      GitHub Pages does not provide a config file for setting real HTTP
+      Cache-Control response headers (unlike Netlify/Cloudflare Pages/
+      Vercel), so these meta tags are the strongest lever available
+      without changing hosting providers. They are not as reliable as
+      real HTTP headers per current browser specs, but are still honored
+      by most browsers for the top-level document fetch and cost nothing
+      to include defensively.
+
+      The hashed JS/CSS asset files themselves are NOT affected by this —
+      they're safe to cache aggressively/forever, since a new build always
+      produces new filenames for changed content.
+    -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+
+    <!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-J45Q3PHRB9"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-J45Q3PHRB9');
+</script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KaraokeParty — Sing in Hindi, Gujarati, Marathi, Tamil & More</title>
+    <meta name="description" content="AI-powered karaoke gamification. Sing song in any Indian Language. Score better than your friends. " />
+    <meta name="author" content="Parag Agarwal" />
+
+    <meta property="og:title" content="KaraokeParty — Sing in Hindi, Gujarati, Marathi, Tamil & More" />
+    <meta property="og:description" content="Search any Indian song. AI removes the vocals, lyrics appear on screen, and you get scored on pitch, rhythm & technique. No app needed." />
+    <meta property="og:type" content="website" />
+    <link rel="canonical" href="https://karaokeparty.in/" />
+    <meta property="og:url" content="https://karaokeparty.in/" />
+    <meta property="og:image" content="https://karaokeparty.in/og-image.webp" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="KaraokeParty — Sing in Hindi, Gujarati, Marathi, Tamil & More" />
+    <meta name="twitter:description" content="AI-powered karaoke scoring for Indian songs. Free, no app needed." />
+    <meta name="twitter:image" content="https://karaokeparty.in/og-image.webp" />
+
+    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4511019454368934"
+     crossorigin="anonymous"></script>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

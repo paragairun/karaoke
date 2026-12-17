@@ -1,0 +1,101 @@
+# =============================================================================
+# CHANGELOG
+# =============================================================================
+# v1 (original) — Only deployed search-music, SUPABASE_PROJECT_ID was empty
+#   causing: supabase functions deploy search-music --project-ref ""
+#
+# v2 — Fixed: deploys all 5 edge functions, added login step, clear error
+#   messages for missing secrets, each function deployed separately so one
+#   failure doesn't block others.
+#
+# v3 — Removed fetch-lyrics deploy step. That function was
+#   confirmed dead (superseded by src/lib/lyricsClient.ts, which does the
+#   same job client-side) -- no point deploying it on every push. The
+#   fetch-lyrics function directory itself was also deleted from the repo.
+#   Now deploys 4 functions: search-music, separate-vocals, proxy-audio,
+#   submit-score.
+#
+# v4 — CURRENT: also deploys song-attempts (records each song picked from the
+#   search results and how it ended; table song_attempts). 5 functions.
+#
+# REQUIRED GITHUB SECRETS (repo → Settings → Secrets → Actions):
+#   SUPABASE_ACCESS_TOKEN  — from supabase.com → Account → Access Tokens
+#   SUPABASE_PROJECT_ID    — your project ref (e.g. ukkicbsuyskkkluhpqrx)
+#                            found in Supabase Dashboard → Project Settings → General
+# =============================================================================
+
+name: Deploy Supabase Edge Functions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/**'  # only runs when edge functions change
+  workflow_dispatch:             # allows manual trigger from GitHub Actions tab
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Validate secrets are set
+        run: |
+          if [ -z "${{ secrets.SUPABASE_ACCESS_TOKEN }}" ]; then
+            echo "ERROR: SUPABASE_ACCESS_TOKEN secret is not set."
+            echo "Go to: GitHub repo → Settings → Secrets and variables → Actions → New repository secret"
+            echo "Get your token from: https://supabase.com/dashboard/account/tokens"
+            exit 1
+          fi
+          if [ -z "${{ secrets.SUPABASE_PROJECT_ID }}" ]; then
+            echo "ERROR: SUPABASE_PROJECT_ID secret is not set."
+            echo "Go to: GitHub repo → Settings → Secrets and variables → Actions → New repository secret"
+            echo "Get your project ref from: Supabase Dashboard → Project Settings → General"
+            exit 1
+          fi
+          echo "Secrets validated. Project ref: ${{ secrets.SUPABASE_PROJECT_ID }}"
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Login to Supabase
+        run: supabase login --token "${{ secrets.SUPABASE_ACCESS_TOKEN }}"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+      - name: Deploy search-music
+        run: supabase functions deploy search-music --no-verify-jwt --yes --remote="${{ secrets.SUPABASE_PROJECT_ID }}"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+      - name: Deploy separate-vocals
+        run: supabase functions deploy separate-vocals --no-verify-jwt --yes --remote="${{ secrets.SUPABASE_PROJECT_ID }}"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+      - name: Deploy proxy-audio
+        run: supabase functions deploy proxy-audio --no-verify-jwt --yes --remote="${{ secrets.SUPABASE_PROJECT_ID }}"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+      - name: Deploy submit-score
+        run: supabase functions deploy submit-score --no-verify-jwt --yes --remote="${{ secrets.SUPABASE_PROJECT_ID }}"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+      - name: Deploy song-attempts
+        run: supabase functions deploy song-attempts --no-verify-jwt --yes --remote="${{ secrets.SUPABASE_PROJECT_ID }}"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+      - name: Deploy send-android-push
+        run: supabase functions deploy send-android-push --no-verify-jwt --yes --remote="${{ secrets.SUPABASE_PROJECT_ID }}"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+      - name: Done
+        run: echo "All 6 edge functions deployed successfully to project ${{ secrets.SUPABASE_PROJECT_ID }}"

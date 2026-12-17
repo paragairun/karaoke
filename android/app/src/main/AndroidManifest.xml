@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+<!-- Permissions -->
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+<uses-permission android:name="android.permission.WAKE_LOCK" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+<!--
+    Hardware features
+    =================
+    Everything here is required="false" on purpose. Google Play treats these
+    as filters: a feature marked required hides the app from every device that
+    does not report it, and Android TV reports none of the ones below.
+
+    MICROPHONE is the one that matters most here, and it had two separate
+    paths to excluding this app from TV. It was declared required="true", and
+    — less obviously — RECORD_AUDIO IMPLIES android.hardware.microphone, so
+    merely asking for the permission would have excluded TV even with no
+    uses-feature line at all. Google's TV hardware guide lists microphone
+    among the features TV devices do not report.
+
+    Declaring it optional does NOT mean scoring works without a microphone. It
+    means the app installs, and then says so honestly: KaraokeMicPlugin's
+    isAvailable() checks for a real input device before claiming it can
+    listen, because AudioRecord happily initialises against a TV's loopback
+    input and returns silence forever. A successful init does not establish
+    that anything is being heard.
+
+    TOUCHSCREEN and FAKETOUCH: without these the app cannot appear on TV in
+    Play at all. TVs are navigated with a D-pad.
+-->
+<uses-feature android:name="android.hardware.microphone" android:required="false" />
+<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+<uses-feature android:name="android.hardware.faketouch" android:required="false" />
+
+<!--
+    Leanback is the TV UI stack. required="false" keeps one APK working on
+    phones as well; required="true" would restrict it to TV devices only.
+-->
+<uses-feature android:name="android.software.leanback" android:required="false" />
+
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme"
+        android:banner="@drawable/banner">
+
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="karaokeparty_engagement" />
+
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="in.karaokeparty.app.cast.CastOptionsProvider" />
+
+        <service
+            android:name=".push.KaraokeFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:name=".MainActivity"
+            android:label="@string/title_activity_main"
+            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:launchMode="singleTask"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <!-- Phones and tablets. -->
+                <category android:name="android.intent.category.LAUNCHER" />
+
+                <!--
+                    Television. The TV home screen lists ONLY activities
+                    carrying this category — a plain LAUNCHER filter is
+                    invisible there, which is why the app never appeared in
+                    the TV app list however it was installed.
+
+                    An activity with this category must also have a banner
+                    (android:banner above, 320x180 at xhdpi); that is the
+                    artwork the TV home screen shows in place of an icon.
+                -->
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+
+        </activity>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths"></meta-data>
+        </provider>
+    </application>
+
+</manifest>
