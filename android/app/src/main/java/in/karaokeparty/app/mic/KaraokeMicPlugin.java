@@ -2,11 +2,16 @@ package in.karaokeparty.app.mic;
 
 import android.Manifest;
 import android.media.AudioDeviceInfo;
+import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
+import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.util.Log;
+
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -90,6 +95,17 @@ public class KaraokeMicPlugin extends Plugin {
     /** Which AudioRecord source actually opened, for the web side to report. */
     private String activeSource = "none";
     private int captureRate;
+
+    // Live PA is an optional branch from the SAME AudioRecord samples used by
+    // scoring. The bounded queue and dedicated writer thread ensure a slow
+    // Bluetooth route can drop PA audio without ever blocking microphone reads.
+    private static final int LIVE_PA_QUEUE_CAPACITY = 8;
+    private final ArrayBlockingQueue<short[]> livePaQueue =
+        new ArrayBlockingQueue<>(LIVE_PA_QUEUE_CAPACITY);
+    private volatile boolean livePaRunning;
+    private volatile float livePaVolume = 1.0f;
+    private AudioTrack livePaTrack;
+    private Thread livePaThread;
 
     // ─── Capability ──────────────────────────────────────────────────────────
 
@@ -277,12 +293,186 @@ public class KaraokeMicPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void startLivePA(PluginCall call) {
+        synchronized (this) {
+            if (!running || recorder == null) {
+                call.reject("Start microphone scoring before enabling Live PA");
+                return;
+            }
+            if (livePaRunning && livePaTrack != null) {
+                call.resolve(livePAStatus(true));
+                return;
+            }
+
+            AudioTrack track = null;
+            try {
+                final int minBuffer = AudioTrack.getMinBufferSize(
+                    captureRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                if (minBuffer <= 0) {
+                    call.reject("This device cannot initialise Live PA audio output");
+                    return;
+                }
+
+                // Android treats this as ordinary media/speech output. Do not
+                // set MODE_IN_COMMUNICATION or request Bluetooth SCO: the
+                // existing instrumental player must remain on the media route.
+                final AudioFormat format = new AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(captureRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build();
+                final AudioAttributes attributes = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build();
+                final int bufferBytes = Math.max(minBuffer * 2, captureRate * 2 / 5);
+                track = new AudioTrack.Builder()
+                    .setAudioAttributes(attributes)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufferBytes)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build();
+
+                if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                    track.release();
+                    call.reject("Live PA audio output could not be initialised");
+                    return;
+                }
+
+                track.setVolume(livePaVolume);
+                track.play();
+                livePaTrack = track;
+                livePaQueue.clear();
+                livePaRunning = true;
+                livePaThread = new Thread(this::livePAWriteLoop, "KaraokeLivePAWriter");
+                livePaThread.setPriority(Thread.NORM_PRIORITY);
+                livePaThread.start();
+
+                Log.i(TAG, "Live PA started: media route, sampleRate=" + captureRate);
+                call.resolve(livePAStatus(true));
+            } catch (Exception e) {
+                if (track != null) {
+                    try { track.release(); } catch (Exception ignored) {}
+                }
+                livePaTrack = null;
+                livePaRunning = false;
+                Log.e(TAG, "Could not start Live PA", e);
+                call.reject("Could not start Live PA: " + e.getMessage());
+            }
+        }
+    }
+
+    @PluginMethod
+    public void stopLivePA(PluginCall call) {
+        stopLivePAInternal();
+        call.resolve(livePAStatus(false));
+    }
+
+    @PluginMethod
+    public void setLivePAVolume(PluginCall call) {
+        final double requested = call.getDouble("volume", 1.0);
+        livePaVolume = (float) Math.max(0.0, Math.min(1.0, requested));
+        synchronized (this) {
+            if (livePaTrack != null) {
+                try { livePaTrack.setVolume(livePaVolume); }
+                catch (Exception e) { Log.w(TAG, "Could not update Live PA volume", e); }
+            }
+        }
+        final JSObject result = new JSObject();
+        result.put("volume", livePaVolume);
+        call.resolve(result);
+    }
+
+    private JSObject livePAStatus(boolean enabled) {
+        final JSObject result = new JSObject();
+        result.put("enabled", enabled && livePaRunning && livePaTrack != null);
+        result.put("sampleRate", captureRate);
+        return result;
+    }
+
+    /** Called only by the capture thread; never waits for speaker I/O. */
+    private void enqueueLivePA(short[] samples, int count) {
+        if (!livePaRunning || count <= 0) return;
+        final short[] copy = new short[count];
+        System.arraycopy(samples, 0, copy, 0, count);
+        if (!livePaQueue.offer(copy)) {
+            // Keep the newest speech rather than building an ever-growing
+            // delayed queue behind a congested Bluetooth speaker.
+            livePaQueue.poll();
+            livePaQueue.offer(copy);
+        }
+    }
+
+    private void livePAWriteLoop() {
+        try {
+            while (livePaRunning && running) {
+                final short[] chunk;
+                try {
+                    chunk = livePaQueue.poll(100, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    if (!livePaRunning) break;
+                    continue;
+                }
+                if (chunk == null) continue;
+                final AudioTrack track = livePaTrack;
+                if (track == null) break;
+                final int written = track.write(chunk, 0, chunk.length, AudioTrack.WRITE_BLOCKING);
+                if (written < 0) throw new IllegalStateException("AudioTrack write failed: " + written);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Live PA output failed; microphone scoring will continue", e);
+        } finally {
+            if (livePaRunning) {
+                // A route loss or output error disables only PA. AudioRecord
+                // and its scoring-frame delivery remain untouched.
+                livePaRunning = false;
+                livePaQueue.clear();
+                synchronized (this) {
+                    final AudioTrack failed = livePaTrack;
+                    livePaTrack = null;
+                    if (failed != null) {
+                        try { failed.pause(); } catch (Exception ignored) {}
+                        try { failed.flush(); } catch (Exception ignored) {}
+                        try { failed.release(); } catch (Exception ignored) {}
+                    }
+                }
+                Log.w(TAG, "Live PA stopped after an output error; capture remains active");
+            }
+        }
+    }
+
+    private void stopLivePAInternal() {
+        livePaRunning = false;
+        livePaQueue.clear();
+        final Thread thread = livePaThread;
+        livePaThread = null;
+        if (thread != null && thread != Thread.currentThread()) {
+            thread.interrupt();
+            try { thread.join(300); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+
+        final AudioTrack track;
+        synchronized (this) {
+            track = livePaTrack;
+            livePaTrack = null;
+        }
+        if (track != null) {
+            try { track.pause(); } catch (Exception e) { Log.w(TAG, "Live PA pause failed", e); }
+            try { track.flush(); } catch (Exception e) { Log.w(TAG, "Live PA flush failed", e); }
+            try { track.release(); } catch (Exception e) { Log.w(TAG, "Live PA release failed", e); }
+        }
+        Log.i(TAG, "Live PA stopped");
+    }
+
+    @PluginMethod
     public void stop(PluginCall call) {
         stopCapture();
         call.resolve();
     }
 
     private synchronized void stopCapture() {
+        stopLivePAInternal();
         running = false;
 
         final Thread thread = readerThread;
@@ -414,6 +604,11 @@ public class KaraokeMicPlugin extends Plugin {
                 }
                 continue;
             }
+
+            // PA receives the unfiltered microphone block before scoring's
+            // decimation. This is a copy/queue operation only; no speaker
+            // write or Bluetooth wait is allowed on the capture thread.
+            enqueueLivePA(input, read);
 
             // Level comes from the FULL-RATE block, before any filtering, so
             // it reflects what the microphone actually heard rather than what
