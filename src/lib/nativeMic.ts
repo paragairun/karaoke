@@ -115,9 +115,6 @@ interface KaraokeMicPlugin {
   isAvailable(): Promise<NativeMicInfo & { available: boolean }>;
   start(): Promise<NativeMicInfo>;
   stop(): Promise<void>;
-  startLivePA(): Promise<{ enabled: boolean; sampleRate: number }>;
-  stopLivePA(): Promise<{ enabled: boolean; sampleRate: number }>;
-  setLivePAVolume(options: { volume: number }): Promise<{ volume: number }>;
   addListener(
     event: 'frame',
     handler: (e: { pcm: string; rms: number; seq: number; sampleRate: number }) => void,
@@ -210,27 +207,6 @@ export async function startNativeMic(
   }
 }
 
-/** Starts the native PA output branch; requires an active native mic capture. */
-export async function startNativeLivePA(): Promise<{ enabled: boolean; sampleRate: number }> {
-  const p = await loadPlugin();
-  if (!p) throw new Error('Native microphone/Live PA is not available in this app build');
-  return p.startLivePA();
-}
-
-/** Stops PA output only. Microphone capture and scoring continue. */
-export async function stopNativeLivePA(): Promise<void> {
-  const p = await loadPlugin();
-  if (!p) return;
-  await p.stopLivePA();
-}
-
-/** Sets the independent PA output gain (0..1). */
-export async function setNativeLivePAVolume(volume: number): Promise<void> {
-  const p = await loadPlugin();
-  if (!p) throw new Error('Native Live PA is not available in this app build');
-  await p.setLivePAVolume({ volume: Math.max(0, Math.min(1, volume)) });
-}
-
 /** Stops capture and detaches the listener. Safe to call when not running. */
 export async function stopNativeMic(): Promise<void> {
   const existing = listener;
@@ -240,7 +216,6 @@ export async function stopNativeMic(): Promise<void> {
   }
 
   if (plugin) {
-    try { await plugin.stopLivePA(); } catch { /* PA not running, or older native implementation */ }
     try { await plugin.stop(); } catch { /* not running, or no implementation */ }
   }
 }

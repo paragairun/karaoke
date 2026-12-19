@@ -84,7 +84,7 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save, Cast, Speaker } from "lucide-react";
+import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2, Share2, X, Home, Trophy, RefreshCw, Save, Cast } from "lucide-react";
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
@@ -107,7 +107,6 @@ import { setMediaSession, getAudioRoutingInfo, type AudioRoutingInfo } from "@/l
 import { holdAutoReload } from "@/lib/appVersion";
 import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
-import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -284,9 +283,6 @@ const Sing = () => {
   } | null>(null);
   const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
   const [vocalsEnabled, setVocalsEnabled] = useState(true);
-  const [nativeMicAvailable, setNativeMicAvailable] = useState(false);
-  const [livePAEnabled, setLivePAEnabled] = useState(false);
-  const [livePAVolume, setLivePAVolume] = useState(70);
   // Blob URL derived from a single fetch of the vocals stem — drives both the
   // guide Audio element and vocal-activity analysis (Rule 2: one network request).
   const [vocalsBlobUrl, setVocalsBlobUrl] = useState<string | null>(null);
@@ -432,26 +428,10 @@ const Sing = () => {
     };
   }, [toast]);
 
-  const livePAOptIn = useMemo(
-    () => new URLSearchParams(window.location.search).has('livePA'),
+  const useNativeMic = useMemo(
+    () => new URLSearchParams(window.location.search).has('nativeMic'),
     [],
   );
-  const useNativeMic = useMemo(
-    () => new URLSearchParams(window.location.search).has('nativeMic') || livePAOptIn,
-    [livePAOptIn],
-  );
-
-  // Live PA is intentionally hidden unless explicitly opted into on a native
-  // Android build with the matching plugin. Old APKs and web sessions retain
-  // the existing microphone/scoring experience without a nonfunctional switch.
-  useEffect(() => {
-    if (!livePAOptIn || !Capacitor.isNativePlatform()) return;
-    let alive = true;
-    probeNativeMic().then(info => {
-      if (alive) setNativeMicAvailable(!!info);
-    }).catch(() => { if (alive) setNativeMicAvailable(false); });
-    return () => { alive = false; };
-  }, [livePAOptIn]);
 
   // OFF BY DEFAULT, and it stays that way until it has been confirmed on a
   // real device with a real speaker.
@@ -1195,38 +1175,6 @@ const Sing = () => {
     if (isMicActive) stopAnalysis();
     else await startAnalysis();
   }, [isMicActive, startAnalysis, stopAnalysis]);
-
-  const toggleLivePA = useCallback(async () => {
-    const next = !livePAEnabled;
-    try {
-      if (next) {
-        await setNativeLivePAVolume(livePAVolume / 100);
-        await startNativeLivePA();
-      } else {
-        await stopNativeLivePA();
-      }
-      setLivePAEnabled(next);
-      toast({
-        title: next ? 'Live PA on' : 'Live PA off',
-        description: next
-          ? 'Your microphone is being sent to the media speaker. Scoring continues separately.'
-          : 'Microphone scoring and instrumental playback continue.',
-      });
-    } catch (error) {
-      setLivePAEnabled(false);
-      toast({
-        title: 'Could not change Live PA',
-        description: error instanceof Error ? error.message : 'The speaker output could not be started.',
-        variant: 'destructive',
-      });
-    }
-  }, [livePAEnabled, livePAVolume, toast]);
-
-  useEffect(() => {
-    if (isMicActive || !livePAEnabled) return;
-    setLivePAEnabled(false);
-    void stopNativeLivePA().catch(() => {});
-  }, [isMicActive, livePAEnabled]);
 
   const toggleVocals = useCallback(() => {
     // Turning on from 0% (slider dragged to zero) would stay silent: restore the default.
@@ -1985,45 +1933,6 @@ const Sing = () => {
             <span className="text-[10px] text-muted-foreground w-7 text-right shrink-0">
               {vocalsEnabled ? `${vocalsVolume}%` : 'Off'}
             </span>
-          </div>
-        )}
-
-        {livePAOptIn && nativeMicAvailable && (
-          <div className="flex flex-col gap-2 max-w-4xl mx-auto mt-3">
-            <div className="flex items-center justify-between gap-3">
-              <Button
-                type="button"
-                variant={livePAEnabled ? "default" : "outline"}
-                size="sm"
-                disabled={!isMicActive}
-                onClick={toggleLivePA}
-                className={livePAEnabled ? "gradient-primary text-primary-foreground" : ""}
-              >
-                <Speaker className="w-4 h-4 mr-2" />
-                {livePAEnabled ? "Live PA On" : "Live PA Off"}
-              </Button>
-              <span className="text-[10px] text-muted-foreground text-right">
-                {isMicActive ? "Audience amplification" : "Start the microphone to use Live PA"}
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <Speaker className="w-4 h-4 text-muted-foreground shrink-0" />
-              <Slider
-                value={[livePAVolume]}
-                onValueChange={v => {
-                  setLivePAVolume(v[0]);
-                  void setNativeLivePAVolume(v[0] / 100).catch(error =>
-                    console.warn('[LivePA] Volume update failed:', error));
-                }}
-                max={100} min={0} step={5}
-                disabled={!livePAEnabled}
-                className="flex-1"
-              />
-              <span className="text-[10px] text-muted-foreground w-8 text-right">{livePAVolume}%</span>
-            </div>
-            <p className="text-[10px] text-muted-foreground">
-              Bluetooth delay and speaker sound picked up by the microphone may affect the experience.
-            </p>
           </div>
         )}
       </div>

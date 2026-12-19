@@ -99,7 +99,7 @@ public class KaraokeMicPlugin extends Plugin {
     // Live PA is an optional branch from the SAME AudioRecord samples used by
     // scoring. The bounded queue and dedicated writer thread ensure a slow
     // Bluetooth route can drop PA audio without ever blocking microphone reads.
-    private static final int LIVE_PA_QUEUE_CAPACITY = 8;
+    private static final int LIVE_PA_QUEUE_CAPACITY = 4;
     private final ArrayBlockingQueue<short[]> livePaQueue =
         new ArrayBlockingQueue<>(LIVE_PA_QUEUE_CAPACITY);
     private volatile boolean livePaRunning;
@@ -325,7 +325,7 @@ public class KaraokeMicPlugin extends Plugin {
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build();
-                final int bufferBytes = Math.max(minBuffer * 2, captureRate * 2 / 5);
+                final int bufferBytes = Math.max(minBuffer, captureRate * 2 / 10);
                 track = new AudioTrack.Builder()
                     .setAudioAttributes(attributes)
                     .setAudioFormat(format)
@@ -416,8 +416,19 @@ public class KaraokeMicPlugin extends Plugin {
                 if (chunk == null) continue;
                 final AudioTrack track = livePaTrack;
                 if (track == null) break;
-                final int written = track.write(chunk, 0, chunk.length, AudioTrack.WRITE_BLOCKING);
-                if (written < 0) throw new IllegalStateException("AudioTrack write failed: " + written);
+                int offset = 0;
+                while (offset < chunk.length && livePaRunning && running) {
+                    final int written = track.write(
+                        chunk, offset, chunk.length - offset, AudioTrack.WRITE_BLOCKING);
+                    if (written < 0) {
+                        throw new IllegalStateException("AudioTrack write failed: " + written);
+                    }
+                    if (written == 0) {
+                        Thread.yield();
+                        continue;
+                    }
+                    offset += written;
+                }
             }
         } catch (Exception e) {
             Log.e(TAG, "Live PA output failed; microphone scoring will continue", e);
