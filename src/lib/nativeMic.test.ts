@@ -114,6 +114,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe('probeNativeMic', () => {
@@ -243,26 +244,26 @@ describe('stopNativeMic', () => {
     await expect(stopNativeMic()).resolves.toBeUndefined();
   });
 
-  it('waits for an in-flight native start, then stops the session it opened', async () => {
+  it('cancels an in-flight native start before completing shutdown', async () => {
     let resolveStart!: (value: { source: string; sampleRate: number; hopSamples: number }) => void;
     fakePlugin.start.mockReturnValue(new Promise(resolve => {
       resolveStart = resolve;
     }));
 
     const starting = startNativeMic(() => {});
+    const startupRejection = expect(starting).rejects.toThrow('cancelled by shutdown');
     await vi.waitFor(() => expect(fakePlugin.start).toHaveBeenCalledTimes(1));
-    const stopCallsBefore = fakePlugin.stop.mock.calls.length;
     const stopping = stopNativeMic();
 
-    // The public stop must not race the still-pending native start().
-    expect(fakePlugin.stop).toHaveBeenCalledTimes(stopCallsBefore);
+    // Shutdown invalidates the pending startup; when the bridge eventually
+    // resolves, startup must clean up rather than report an active capture.
     resolveStart({ source: 'unprocessed', sampleRate: 16000, hopSamples: 512 });
 
-    await Promise.all([starting, stopping]);
-    expect(fakePlugin.stop).toHaveBeenCalledTimes(stopCallsBefore + 1);
+    await Promise.all([startupRejection, stopping]);
+    expect(fakePlugin.stop).toHaveBeenCalled();
   });
 
-  it('honours a second stop when a new start was queued behind the first stop', async () => {
+  it('cancels a start queued behind shutdown when a second stop is requested', async () => {
     await probeNativeMic();
 
     let resolveFirstStop!: () => void;
@@ -274,19 +275,63 @@ describe('stopNativeMic', () => {
     await vi.waitFor(() => expect(fakePlugin.stop).toHaveBeenCalledTimes(1));
 
     const queuedStart = startNativeMic(() => {});
+    const startupRejection = expect(queuedStart).rejects.toThrow('cancelled by shutdown');
     const secondStop = stopNativeMic();
     resolveFirstStop();
 
-    await Promise.all([firstStop, queuedStart, secondStop]);
-    expect(fakePlugin.start).toHaveBeenCalledTimes(1);
-    // Initial stop, startNativeMic's pre-capture cleanup, and the second stop.
-    expect(fakePlugin.stop).toHaveBeenCalledTimes(3);
+    await Promise.all([firstStop, startupRejection, secondStop]);
+    // A queued start invalidated by the second stop must never reach AudioRecord.start().
+    expect(fakePlugin.start).not.toHaveBeenCalled();
+    expect(fakePlugin.stop).toHaveBeenCalledTimes(2);
   });
 
   it('survives a plugin that throws on stop', async () => {
     await startNativeMic(() => {});
     fakePlugin.stop.mockRejectedValue(new Error('already stopped'));
     await expect(stopNativeMic()).resolves.toBeUndefined();
+  });
+
+  it('cleans up a native start that resolves after shutdown was requested', async () => {
+    let resolveStart!: (value: { source: string; sampleRate: number; hopSamples: number }) => void;
+    fakePlugin.start.mockReturnValue(new Promise(resolve => {
+      resolveStart = resolve;
+    }));
+
+    const starting = startNativeMic(() => {});
+    const startupRejection = expect(starting).rejects.toThrow('cancelled by shutdown');
+    await vi.waitFor(() => expect(fakePlugin.start).toHaveBeenCalledTimes(1));
+
+    const stopping = stopNativeMic();
+    resolveStart({ source: 'unprocessed', sampleRate: 16000, hopSamples: 512 });
+
+    await Promise.all([startupRejection, stopping]);
+    // Startup's cancellation cleanup and the explicit stop both make a
+    // best-effort stop, so a late AudioRecord start cannot remain active.
+    expect(fakePlugin.stop.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('settles failed startup when native cleanup never responds', async () => {
+    vi.useFakeTimers();
+    fakePlugin.start.mockRejectedValue(new Error('mic busy'));
+    fakePlugin.stop.mockImplementation(() => new Promise<void>(() => {}));
+
+    const starting = startNativeMic(() => {});
+    // Attach the rejection assertion before advancing timers; the startup
+    // intentionally rejects as soon as bounded cleanup completes.
+    const startupRejection = expect(starting).rejects.toThrow('mic busy');
+    await vi.runAllTimersAsync();
+
+    await startupRejection;
+  });
+
+  it('bounds a native shutdown bridge call that never responds', async () => {
+    vi.useFakeTimers();
+    fakePlugin.stop.mockImplementation(() => new Promise<void>(() => {}));
+
+    const stopping = stopNativeMic();
+    await vi.runAllTimersAsync();
+
+    await expect(stopping).resolves.toBeUndefined();
   });
 });
 

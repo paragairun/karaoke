@@ -138,6 +138,8 @@ let listener: { remove: () => Promise<void> } | null = null;
 let probeInFlight: Promise<NativeMicInfo | null> | null = null;
 let nativeStartInFlight: Promise<NativeMicInfo | null> | null = null;
 let nativeStopInFlight: Promise<void> | null = null;
+// Invalidates any startup that is still crossing the native bridge when stop is requested.
+let nativeMicLifecycleGeneration = 0;
 
 export interface NativeMicDiagnostics {
   stage: string;
@@ -178,6 +180,9 @@ export function subscribeNativeMicDiagnostics(
   listener(getNativeMicDiagnostics());
   return () => nativeMicDiagnosticListeners.delete(listener);
 }
+
+const NATIVE_MIC_STOP_STEP_TIMEOUT_MS = 2000;
+const NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS = 10000;
 
 function withNativeMicTimeout<T>(stage: string, operation: Promise<T>, timeoutMs = 8000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -315,12 +320,18 @@ export function startNativeMic(
     return nativeStartInFlight;
   }
 
+  const lifecycleGeneration = nativeMicLifecycleGeneration;
   updateNativeMicDiagnostics({ stage: 'starting', detail: 'Native microphone startup requested.', frames: 0, lastFrameLevel: null, lastFrameAt: null, error: null });
   const startup = (async () => {
     // A new capture cannot begin until a previously requested shutdown has
     // completed. This keeps start/stop ordering under this module's control.
-    if (nativeStopInFlight) await nativeStopInFlight;
-    return startNativeMicOnce(onFrame);
+    if (nativeStopInFlight) {
+      // A shutdown bridge call must never be able to hold a new capture
+      // startup forever. stopNativeMicInternal also bounds each native step.
+      await withNativeMicTimeout('pending shutdown before startup', nativeStopInFlight, NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS);
+    }
+    assertNativeMicStartupCurrent(lifecycleGeneration);
+    return startNativeMicOnce(onFrame, lifecycleGeneration);
   })().catch(error => {
     updateNativeMicDiagnostics({ stage: 'startup failed', detail: 'Native microphone startup rejected.', error: String(error) });
     throw error;
@@ -331,23 +342,33 @@ export function startNativeMic(
   });
 }
 
+function assertNativeMicStartupCurrent(generation: number): void {
+  if (generation !== nativeMicLifecycleGeneration) {
+    throw new Error('Native microphone startup cancelled by shutdown');
+  }
+}
+
 async function startNativeMicOnce(
   onFrame: (frame: NativeMicFrame) => void,
+  lifecycleGeneration: number,
 ): Promise<NativeMicInfo | null> {
   updateNativeMicDiagnostics({ stage: 'probing plugin', detail: 'Checking whether this APK exposes native microphone capture.' });
   console.info('[nativeMic] stage: probe');
   const info = await probeNativeMic();
+  assertNativeMicStartupCurrent(lifecycleGeneration);
   if (!info) {
     if (!nativeMicDiagnostics.error) updateNativeMicDiagnostics({ stage: 'native mic unavailable', detail: 'No usable native microphone plugin was reported.' });
     return null;
   }
 
   const p = await loadPlugin();
+  assertNativeMicStartupCurrent(lifecycleGeneration);
   if (!p) return null;
 
   updateNativeMicDiagnostics({ stage: 'stopping previous capture', detail: 'Waiting for any previous native capture to stop.', info });
   console.info('[nativeMic] stage: stop previous capture');
   await withNativeMicTimeout('stop previous capture', stopNativeMicInternal());
+  assertNativeMicStartupCurrent(lifecycleGeneration);
   updateNativeMicDiagnostics({ stage: 'previous capture stopped', detail: 'Previous capture stop completed.', info });
 
   updateNativeMicDiagnostics({ stage: 'registering frame listener', detail: 'Registering the native PCM frame event listener.', info });
@@ -376,9 +397,11 @@ async function startNativeMicOnce(
   }));
 
   try {
+    assertNativeMicStartupCurrent(lifecycleGeneration);
     updateNativeMicDiagnostics({ stage: 'starting AudioRecord', detail: 'Calling native KaraokeMic.start(); waiting for Android AudioRecord.', info });
     console.info('[nativeMic] stage: AudioRecord start');
     const started = await withNativeMicTimeout('AudioRecord start', p.start());
+    assertNativeMicStartupCurrent(lifecycleGeneration);
     const merged = { ...info, ...started };
     updateNativeMicDiagnostics(nativeMicDiagnostics.frames > 0 ? {
       stage: 'receiving PCM frames',
@@ -393,7 +416,15 @@ async function startNativeMicOnce(
     return merged;
   } catch (e) {
     console.error('[nativeMic] startup failed:', e);
-    await stopNativeMicInternal();
+    // A rejected/timed-out AudioRecord.start() still needs best-effort cleanup,
+    // but listener removal and plugin stop are bridge calls too. Never await
+    // them without bounds or this catch can keep React's isStarting spinner
+    // alive forever after the original startup timeout.
+    try {
+      await withNativeMicTimeout('failed-start cleanup', stopNativeMicInternal(), 7000);
+    } catch (cleanupError) {
+      console.warn('[nativeMic] bounded cleanup after failed startup did not finish:', cleanupError);
+    }
     throw e;
   }
 }
@@ -424,12 +455,25 @@ async function stopNativeMicInternal(): Promise<void> {
   const existing = listener;
   listener = null;
   if (existing) {
-    try { await existing.remove(); } catch { /* already gone */ }
+    try {
+      await withNativeMicTimeout('frame listener removal', Promise.resolve().then(() => existing.remove()), NATIVE_MIC_STOP_STEP_TIMEOUT_MS);
+    } catch (error) {
+      console.warn('[nativeMic] frame listener removal did not finish:', error);
+    }
   }
 
   if (plugin) {
-    try { await plugin.stopLivePA(); } catch { /* PA not running, or older native implementation */ }
-    try { await plugin.stop(); } catch { /* not running, or no implementation */ }
+    // Each Capacitor bridge operation is independently bounded. A Promise.race
+    // timeout does not cancel the native call, so continue with the remaining
+    // cleanup steps and allow the caller to recover/retry.
+    try {
+      await withNativeMicTimeout('Live PA shutdown', Promise.resolve().then(() => plugin!.stopLivePA()), NATIVE_MIC_STOP_STEP_TIMEOUT_MS);
+    } catch { /* PA not running, unsupported, or bridge did not respond */ }
+    try {
+      await withNativeMicTimeout('AudioRecord shutdown', Promise.resolve().then(() => plugin!.stop()), NATIVE_MIC_STOP_STEP_TIMEOUT_MS);
+    } catch (error) {
+      console.warn('[nativeMic] AudioRecord shutdown did not finish:', error);
+    }
   }
 }
 
@@ -440,14 +484,28 @@ async function stopNativeMicInternal(): Promise<void> {
  * component has requested shutdown.
  */
 export function stopNativeMic(): Promise<void> {
+  // Invalidate a startup immediately, before waiting for any bridge promise.
+  nativeMicLifecycleGeneration++;
   if (nativeStopInFlight && !nativeStartInFlight) return nativeStopInFlight;
 
   const pendingStop = nativeStopInFlight;
   const pendingStart = nativeStartInFlight;
   const stopping = (async () => {
-    if (pendingStop) await pendingStop;
+    if (pendingStop) {
+      try {
+        await withNativeMicTimeout('previous shutdown', pendingStop, NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS);
+      } catch (error) {
+        console.warn('[nativeMic] previous shutdown did not settle; continuing with forced cleanup:', error);
+      }
+    }
     if (pendingStart) {
-      try { await pendingStart; } catch { /* failed startup cleans itself up */ }
+      try {
+        await withNativeMicTimeout('in-flight startup before shutdown', pendingStart, NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS);
+      } catch (error) {
+        // Startup has its own bounded bridge calls. If it still has not
+        // settled, make a best-effort stop rather than preserving a deadlock.
+        console.warn('[nativeMic] startup did not settle before shutdown:', error);
+      }
     }
     await stopNativeMicInternal();
   })();
@@ -527,6 +585,7 @@ export function __resetNativeMicForTest(): void {
   probeInFlight = null;
   nativeStartInFlight = null;
   nativeStopInFlight = null;
+  nativeMicLifecycleGeneration = 0;
   nativeMicDiagnostics = {
     stage: 'idle', detail: 'Microphone has not been started in this page session.',
     updatedAt: Date.now(), frames: 0, lastFrameLevel: null, lastFrameAt: null,
