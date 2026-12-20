@@ -1046,7 +1046,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       recordStage('mic_permission', 'pending', 'requesting...');
       const stream = nativeInfoRef.current ? null : await requestMicrophone();
       if (startGeneration !== startGenerationRef.current) {
-        if (stream) cleanupAudio(stream, null);
+        if (stream) await cleanupAudio(stream, null);
         return;
       }
       userStreamRef.current = stream;
@@ -1069,7 +1069,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         console.log('[MIC] Creating user AudioContext (mic singleton)...');
         const ctx = await createAudioContext();
         if (startGeneration !== startGenerationRef.current) {
-          cleanupAudio(stream, ctx);
+          await cleanupAudio(stream, ctx);
           return;
         }
         userAudioCtxRef.current = ctx;
