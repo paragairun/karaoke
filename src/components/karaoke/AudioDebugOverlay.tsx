@@ -61,6 +61,9 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
     debug.nativeStartup ? [
       `--- native startup ---`,
       `stage          ${debug.nativeStartup.stage}`,
+      `probeId        ${debug.nativeStartup.probeId ?? "-"}`,
+      `elapsed        ${debug.nativeStartup.elapsedMs == null ? "-" : debug.nativeStartup.elapsedMs + "ms"}`,
+      `nativeTrace    ${debug.nativeStartup.nativeTrace ?? "-"}`,
       `available      ${debug.nativeStartup.available ?? "-"}`,
       `detail         ${debug.nativeStartup.detail}`,
       `frames         ${debug.nativeStartup.frames}`,
@@ -147,6 +150,9 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
                 <span className="text-muted-foreground shrink-0">stage</span>
                 <span className="text-right break-words font-medium">{debug.nativeStartup.stage}</span>
               </div>
+              <div className="flex justify-between"><span className="text-muted-foreground">probe elapsed</span><span>{debug.nativeStartup.elapsedMs == null ? "-" : debug.nativeStartup.elapsedMs + "ms"}</span></div>
+              <p className="text-muted-foreground break-words">Probe: {debug.nativeStartup.probeId ?? "-"}</p>
+              <p className="text-muted-foreground break-words">Native trace: {debug.nativeStartup.nativeTrace ?? "-"}</p>
               <div className="flex justify-between"><span className="text-muted-foreground">plugin available</span><span>{String(debug.nativeStartup.available ?? "-")}</span></div>
               <p className="text-muted-foreground break-words">{debug.nativeStartup.detail}</p>
               <div className="flex justify-between"><span className="text-muted-foreground">PCM frames</span><span>{debug.nativeStartup.frames}</span></div>
