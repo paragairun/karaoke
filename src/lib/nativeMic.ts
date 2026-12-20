@@ -128,6 +128,18 @@ let plugin: KaraokeMicPlugin | null = null;
 let listener: { remove: () => Promise<void> } | null = null;
 let probed: NativeMicInfo | null | undefined;
 
+let nativeStartInFlight: Promise<NativeMicInfo | null> | null = null;
+
+function withNativeMicTimeout<T>(stage: string, operation: Promise<T>, timeoutMs = 8000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    operation,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Native microphone ${stage} timed out after ${timeoutMs}ms`)), timeoutMs);
+    }),
+  ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
+}
+
 async function loadPlugin(): Promise<KaraokeMicPlugin | null> {
   if (plugin) return plugin;
   try {
@@ -155,7 +167,8 @@ export async function probeNativeMic(): Promise<NativeMicInfo | null> {
   if (!p) { probed = null; return null; }
 
   try {
-    const info = await p.isAvailable();
+    console.info('[nativeMic] stage: isAvailable');
+    const info = await withNativeMicTimeout('availability check', p.isAvailable());
     probed = info?.available ? info : null;
   } catch (e) {
     // An APK older than the plugin lands here: the method does not exist.
@@ -177,34 +190,57 @@ export async function probeNativeMic(): Promise<NativeMicInfo | null> {
  * should open getUserMedia as before. Throws only if the plugin is present and
  * the microphone genuinely could not be opened — a case worth surfacing.
  */
-export async function startNativeMic(
+export function startNativeMic(
   onFrame: (frame: NativeMicFrame) => void,
 ): Promise<NativeMicInfo | null> {
+  if (nativeStartInFlight) {
+    console.info('[nativeMic] Joining in-flight native capture startup');
+    return nativeStartInFlight;
+  }
+
+  const startup = startNativeMicOnce(onFrame);
+  nativeStartInFlight = startup;
+  return startup.finally(() => {
+    if (nativeStartInFlight === startup) nativeStartInFlight = null;
+  });
+}
+
+async function startNativeMicOnce(
+  onFrame: (frame: NativeMicFrame) => void,
+): Promise<NativeMicInfo | null> {
+  console.info('[nativeMic] stage: probe');
   const info = await probeNativeMic();
   if (!info) return null;
 
   const p = await loadPlugin();
   if (!p) return null;
 
-  await stopNativeMic();   // never two captures on one device
+  console.info('[nativeMic] stage: stop previous capture');
+  await withNativeMicTimeout('stop previous capture', stopNativeMic());
 
-  listener = await p.addListener('frame', e => {
+  console.info('[nativeMic] stage: register frame listener');
+  let firstFrameLogged = false;
+  listener = await withNativeMicTimeout('frame listener registration', p.addListener('frame', e => {
+    if (!firstFrameLogged) {
+      firstFrameLogged = true;
+      console.info('[nativeMic] first PCM frame received:', { seq: e.seq, sampleRate: e.sampleRate, bytesBase64: e.pcm?.length ?? 0 });
+    }
     onFrame({
       samples: decodePcmFrame(e.pcm),
       level: e.rms * ANALYSIS_GAIN,
       seq: e.seq,
       sampleRate: e.sampleRate || info.sampleRate,
     });
-  });
+  }));
 
   try {
-    const started = await p.start();
+    console.info('[nativeMic] stage: AudioRecord start');
+    const started = await withNativeMicTimeout('AudioRecord start', p.start());
     const merged = { ...info, ...started };
     console.log('[nativeMic] Capture started:', merged);
     return merged;
   } catch (e) {
-    // Leaving a listener attached to a capture that never started would make
-    // the next start believe one was already running.
+    console.error('[nativeMic] startup failed:', e);
     await stopNativeMic();
     throw e;
   }
