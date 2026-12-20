@@ -26,6 +26,7 @@ interface KaraokeAudioPlugin {
   getStatus(): Promise<NativeAudioStatus>;
   unload(): Promise<void>;
   addListener(eventName: 'playbackState', listener: (status: NativeAudioStatus) => void): Promise<{ remove: () => Promise<void> }>;
+  addListener(eventName: 'playbackError', listener: (error: { message: string }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
 let nativePlugin: KaraokeAudioPlugin | null = null;
@@ -87,6 +88,10 @@ export async function setNativeGuideEnabled(enabled: boolean) {
 
 export async function addNativeAudioStateListener(listener: (status: NativeAudioStatus) => void) {
   return getPlugin().addListener('playbackState', listener);
+}
+
+export async function addNativeAudioErrorListener(listener: (error: { message: string }) => void) {
+  return getPlugin().addListener('playbackError', listener);
 }
 
 export async function getNativeAudioStatus() {
