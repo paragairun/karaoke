@@ -475,6 +475,8 @@ if (typeof window !== 'undefined') {
 
 export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
   const [isActive, setIsActive] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const startInFlightRef = useRef<Promise<void> | null>(null);
   const [hasPermission, setHasPermission] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<VocalsComparisonMetrics>(EMPTY_METRICS);
@@ -969,9 +971,16 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     return () => { cancelled = true; };
   }, [options.backingTrackUrl]);
 
-  const startAnalysis = useCallback(async () => {
-    console.log('[HOOK] startAnalysis called');
-    try {
+  const startAnalysis = useCallback((): Promise<void> => {
+    if (startInFlightRef.current) {
+      console.info('[HOOK] startAnalysis joined existing startup');
+      return startInFlightRef.current;
+    }
+
+    setIsStarting(true);
+    const startup = (async () => {
+      console.log('[HOOK] startAnalysis called');
+      try {
       setError(null);
       noiseFloorRef.current.reset(); // re-learn the room each time the mic starts
       // The delay belongs to this playback session: the speaker may have
@@ -1288,9 +1297,17 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       recordStage('mic_permission', 'failed', `error: ${(err as Error)?.message ?? String(err)}`);
       setHasPermission(false);
       setIsActive(false);
-    }
-  }, [connectUserStream, bufferReferenceAudio, connectReferenceGraph]);
+      } finally {
+        setIsStarting(false);
+      }
+    })();
 
+    startInFlightRef.current = startup;
+    void startup.finally(() => {
+      if (startInFlightRef.current === startup) startInFlightRef.current = null;
+    });
+    return startup;
+  }, [connectUserStream, bufferReferenceAudio, connectReferenceGraph]);
   // ─── stopAnalysis: closes ONLY the mic graph. Reference graph survives. ───
 
   const stopAnalysis = useCallback(() => {
@@ -1394,6 +1411,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
 
   return {
     isActive,
+    isStarting,
     hasPermission,
     error,
     metrics,
