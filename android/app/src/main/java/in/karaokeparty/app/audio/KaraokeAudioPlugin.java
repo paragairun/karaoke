@@ -86,6 +86,14 @@ public final class KaraokeAudioPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void isAvailable(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("available", true);
+        result.put("engineVersion", 1);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void load(PluginCall call) {
         String backing = call.getString("instrumentalUrl");
         String vocals = call.getString("guideUrl");
