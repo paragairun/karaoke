@@ -1,7 +1,9 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export interface NativeAudioStatus {
-  loaded: boolean;\n  ready: boolean;\n  ended: boolean;
+  loaded: boolean;
+  ready: boolean;
+  ended: boolean;
   playing: boolean;
   positionMs: number;
   durationMs: number;
@@ -20,7 +22,8 @@ interface KaraokeAudioPlugin {
   seek(options: { positionMs: number }): Promise<NativeAudioStatus>;
   setVolumes(options: { instrumental: number; guide: number }): Promise<NativeAudioStatus>;
   setGuideEnabled(options: { enabled: boolean }): Promise<NativeAudioStatus>;
-  getStatus(): Promise<NativeAudioStatus>;\n  addListener(eventName: 'playbackState', listener: (status: NativeAudioStatus) => void): Promise<{ remove: () => Promise<void> }>;
+  getStatus(): Promise<NativeAudioStatus>;
+  addListener(eventName: 'playbackState', listener: (status: NativeAudioStatus) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
 let nativePlugin: KaraokeAudioPlugin | null = null;
@@ -66,6 +69,10 @@ export async function setNativeGuideEnabled(enabled: boolean) {
   return getPlugin().setGuideEnabled({ enabled });
 }
 
-export async function addNativeAudioStateListener(listener: (status: NativeAudioStatus) => void) {\n  return getPlugin().addListener('playbackState', listener);\n}\n\nexport async function getNativeAudioStatus() {
+export async function addNativeAudioStateListener(listener: (status: NativeAudioStatus) => void) {
+  return getPlugin().addListener('playbackState', listener);
+}
+
+export async function getNativeAudioStatus() {
   return getPlugin().getStatus();
 }
