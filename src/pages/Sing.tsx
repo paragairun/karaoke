@@ -109,7 +109,7 @@ import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCa
 import { Capacitor } from "@capacitor/core";
 import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
-import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
+import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, addNativeAudioErrorListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -925,6 +925,7 @@ const Sing = () => {
     if (!backing) return;
     let alive = true;
     let listener: { remove: () => Promise<void> } | null = null;
+    let errorListener: { remove: () => Promise<void> } | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     setIsPlayerReady(false); setIsPlaying(false); setCurrentTime(0); setDuration(0);
     nativePositionRef.current = 0;
@@ -949,6 +950,11 @@ const Sing = () => {
       try {
         await loadNativeAudio(backing, separatedAudio?.vocalsUrl ?? null);
         if (!alive) { await unloadNativeAudio(); return; }
+        errorListener = await addNativeAudioErrorListener(({ message }) => {
+          if (!alive) return;
+          setIsPlayerReady(false);
+          toast({ title: "Native audio playback error", description: message || "The audio stream failed.", variant: "destructive" });
+        });
         await setNativeAudioVolumes(1, getVocalsOutputVolume(vocalsVolume));
         await setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0);
         if (!alive) { await unloadNativeAudio(); return; }
@@ -966,6 +972,7 @@ const Sing = () => {
       alive = false;
       if (pollTimer) clearInterval(pollTimer);
       if (listener) void listener.remove();
+      if (errorListener) void errorListener.remove();
       void unloadNativeAudio().catch(() => {});
       stopAnalysis();
     };
