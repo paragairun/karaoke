@@ -243,6 +243,27 @@ describe('stopNativeMic', () => {
     expect(fakePlugin.stop).toHaveBeenCalledTimes(stopCallsBefore + 1);
   });
 
+  it('honours a second stop when a new start was queued behind the first stop', async () => {
+    await probeNativeMic();
+
+    let resolveFirstStop!: () => void;
+    fakePlugin.stop.mockImplementationOnce(() => new Promise(resolve => {
+      resolveFirstStop = resolve;
+    }));
+
+    const firstStop = stopNativeMic();
+    await vi.waitFor(() => expect(fakePlugin.stop).toHaveBeenCalledTimes(1));
+
+    const queuedStart = startNativeMic(() => {});
+    const secondStop = stopNativeMic();
+    resolveFirstStop();
+
+    await Promise.all([firstStop, queuedStart, secondStop]);
+    expect(fakePlugin.start).toHaveBeenCalledTimes(1);
+    // Initial stop, startNativeMic's pre-capture cleanup, and the second stop.
+    expect(fakePlugin.stop).toHaveBeenCalledTimes(3);
+  });
+
   it('survives a plugin that throws on stop', async () => {
     await startNativeMic(() => {});
     fakePlugin.stop.mockRejectedValue(new Error('already stopped'));
