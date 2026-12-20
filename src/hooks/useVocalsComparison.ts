@@ -477,6 +477,9 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
   const [isActive, setIsActive] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const startInFlightRef = useRef<Promise<void> | null>(null);
+  // Invalidates any asynchronous startup that is still awaiting permission,
+  // native capture, or AudioContext creation when stopAnalysis is requested.
+  const startGenerationRef = useRef(0);
   const [hasPermission, setHasPermission] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<VocalsComparisonMetrics>(EMPTY_METRICS);
@@ -977,6 +980,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       return startInFlightRef.current;
     }
 
+    const startGeneration = ++startGenerationRef.current;
     setIsStarting(true);
     const startup = (async () => {
       console.log('[HOOK] startAnalysis called');
@@ -1013,6 +1017,13 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             nativeRateRef.current = frame.sampleRate;
             nativeFramesRef.current++;
           });
+          // stopAnalysis invalidates this attempt. Never let a late bridge
+          // response revive a capture session after the user has stopped or
+          // left the Sing page.
+          if (startGeneration !== startGenerationRef.current) {
+            await stopNativeMic();
+            return;
+          }
           if (info) {
             nativeInfoRef.current = info;
             setHasPermission(true);
@@ -1034,6 +1045,10 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       console.log('[MIC] Requesting microphone...');
       recordStage('mic_permission', 'pending', 'requesting...');
       const stream = nativeInfoRef.current ? null : await requestMicrophone();
+      if (startGeneration !== startGenerationRef.current) {
+        if (stream) cleanupAudio(stream, null);
+        return;
+      }
       userStreamRef.current = stream;
       if (stream) {
         setHasPermission(true);
@@ -1053,6 +1068,10 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       } else {
         console.log('[MIC] Creating user AudioContext (mic singleton)...');
         const ctx = await createAudioContext();
+        if (startGeneration !== startGenerationRef.current) {
+          cleanupAudio(stream, ctx);
+          return;
+        }
         userAudioCtxRef.current = ctx;
         console.log('[MIC] User AudioContext ready — state:', ctx.state, 'sampleRate:', ctx.sampleRate);
         recordStage('mic_context_created', ctx.state === 'running' ? 'ok' : 'warning',
@@ -1284,6 +1303,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       recordStage('analysis_loop_running', 'ok', 'requestAnimationFrame loop started');
 
     } catch (err) {
+      if (startGeneration !== startGenerationRef.current) return;
       console.error('[HOOK] startAnalysis error:', err);
       // If a later setup stage fails after AudioRecord opened, release it so
       // the OS mic indicator and the next retry do not inherit a hidden capture.
@@ -1311,16 +1331,21 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
   // ─── stopAnalysis: closes ONLY the mic graph. Reference graph survives. ───
 
   const stopAnalysis = useCallback(() => {
+    // Invalidate pending startup before releasing any resource. The startup
+    // path checks this generation after each asynchronous acquisition.
+    startGenerationRef.current++;
     if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
 
     // Native capture, if it was running. Fire-and-forget: the plugin stops its
     // own reader thread and releases the device, and nothing here needs to
     // wait for it. Leaving it running would hold the microphone — and its
     // recording indicator — for the life of the app.
-    if (nativeInfoRef.current) {
+    if (nativeInfoRef.current || optionsRef.current.preferNativeMic) {
       nativeInfoRef.current = null;
       nativeWindowRef.current.reset();
       nativeLevelRef.current = 0;
+      // stopNativeMic serializes against a pending start and stops the session
+      // after that operation settles, so a late AudioRecord start cannot leak.
       void stopNativeMic().catch(e => console.warn('[MIC] Native stop failed:', e));
     }
 
