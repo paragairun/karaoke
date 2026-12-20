@@ -1032,25 +1032,31 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         recordStage('mic_permission', 'ok', `granted: ${stream.getAudioTracks()[0]?.label ?? 'unknown device'}`);
       }
 
-      console.log('[MIC] Creating user AudioContext (mic singleton)...');
-      const ctx = await createAudioContext();
-      userAudioCtxRef.current = ctx;
-      console.log('[MIC] User AudioContext ready — state:', ctx.state, 'sampleRate:', ctx.sampleRate);
-      recordStage('mic_context_created', ctx.state === 'running' ? 'ok' : 'warning',
-        `state=${ctx.state}, sampleRate=${ctx.sampleRate}`);
+      // Native AudioRecord already supplies PCM frames directly. Requiring a
+      // second, browser-owned AudioContext here made Android mic activation
+      // fail on WebViews that could capture natively but could not resume a
+      // Web Audio context. Only the browser getUserMedia path needs this graph.
+      if (nativeInfoRef.current) {
+        userAudioCtxRef.current = null;
+        userAnalyserRef.current = null;
+        console.log('[MIC] Native capture active; skipping browser mic AudioContext');
+        recordStage('mic_context_created', 'ok', 'not required for native AudioRecord');
+      } else {
+        console.log('[MIC] Creating user AudioContext (mic singleton)...');
+        const ctx = await createAudioContext();
+        userAudioCtxRef.current = ctx;
+        console.log('[MIC] User AudioContext ready — state:', ctx.state, 'sampleRate:', ctx.sampleRate);
+        recordStage('mic_context_created', ctx.state === 'running' ? 'ok' : 'warning',
+          `state=${ctx.state}, sampleRate=${ctx.sampleRate}`);
 
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = FFT_SIZE;
-      analyser.smoothingTimeConstant = 0.6;
-      analyser.minDecibels = -120;
-      analyser.maxDecibels = -10;
-      userAnalyserRef.current = analyser;
-
-      // Native capture has no MediaStream to wire: the samples arrive as
-      // events. The analyser above is still created, because the loop's guard
-      // and the reference graph both expect it to exist — it simply has
-      // nothing connected to its input in that case.
-      if (stream) connectUserStream(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = FFT_SIZE;
+        analyser.smoothingTimeConstant = 0.6;
+        analyser.minDecibels = -120;
+        analyser.maxDecibels = -10;
+        userAnalyserRef.current = analyser;
+        if (stream) connectUserStream(stream);
+      }
 
       // Reference audio: buffer if not done yet, then connect its dedicated graph.
       const url = optionsRef.current.vocalsUrl;
@@ -1078,14 +1084,15 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       }
 
       // Pre-allocate buffers for the analysis loop.
-      const timeFloat = new Float32Array(analyser.fftSize);
-      const freqDb = new Float32Array(analyser.frequencyBinCount);
+      const timeFloat = new Float32Array(FFT_SIZE);
+      const freqDb = new Float32Array(FFT_SIZE / 2);
       let refTimeFloat: Float32Array<ArrayBuffer> | null = null;
       let lastMetricsAt = 0;
       let lastLogAt = performance.now();
 
       const analyze = () => {
-        if (!userAnalyserRef.current || !userAudioCtxRef.current) return;
+        const nativeLive = nativeInfoRef.current !== null;
+        if (!nativeLive && (!userAnalyserRef.current || !userAudioCtxRef.current)) return;
         const now = performance.now();
 
         // ── Your mic ────────────────────────────────────────────────────────
@@ -1095,7 +1102,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         // userDbE existed to catch quiet-but-present signals the RMS of a
         // short window underreads, and the native level is measured over the
         // full-rate block before filtering, which is strictly better.
-        const nativeLive = nativeInfoRef.current !== null;
         let userRms: number;
         let userDbE = 0;
         let analysisRate: number;
@@ -1106,10 +1112,13 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
           analysisRate = nativeRateRef.current || 16000;
           userRms = nativeLevelRef.current;
         } else {
-          userAnalyserRef.current.getFloatTimeDomainData(timeFloat);
-          userAnalyserRef.current.getFloatFrequencyData(freqDb);
+          const analyser = userAnalyserRef.current;
+          const audioContext = userAudioCtxRef.current;
+          if (!analyser || !audioContext) return;
+          analyser.getFloatTimeDomainData(timeFloat);
+          analyser.getFloatFrequencyData(freqDb);
           analysisSamples = timeFloat;
-          analysisRate = userAudioCtxRef.current.sampleRate;
+          analysisRate = audioContext.sampleRate;
           userRms = rmsFloat(timeFloat);
           userDbE = dbEnergy(freqDb);
         }
@@ -1260,9 +1269,18 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
 
     } catch (err) {
       console.error('[HOOK] startAnalysis error:', err);
+      // If a later setup stage fails after AudioRecord opened, release it so
+      // the OS mic indicator and the next retry do not inherit a hidden capture.
+      if (nativeInfoRef.current) {
+        nativeInfoRef.current = null;
+        nativeWindowRef.current.reset();
+        nativeLevelRef.current = 0;
+        void stopNativeMic().catch(stopError => console.warn('[MIC] Cleanup after start failure failed:', stopError));
+      }
       setError(formatMicrophoneError(err));
       recordStage('mic_permission', 'failed', `error: ${(err as Error)?.message ?? String(err)}`);
       setHasPermission(false);
+      setIsActive(false);
     }
   }, [connectUserStream, bufferReferenceAudio, connectReferenceGraph]);
 
