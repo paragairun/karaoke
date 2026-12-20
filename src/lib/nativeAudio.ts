@@ -24,6 +24,7 @@ interface KaraokeAudioPlugin {
   setVolumes(options: { instrumental: number; guide: number }): Promise<NativeAudioStatus>;
   setGuideEnabled(options: { enabled: boolean }): Promise<NativeAudioStatus>;
   getStatus(): Promise<NativeAudioStatus>;
+  unload(): Promise<void>;
   addListener(eventName: 'playbackState', listener: (status: NativeAudioStatus) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -63,6 +64,10 @@ export async function playNativeAudio() {
 
 export async function pauseNativeAudio() {
   return getPlugin().pause();
+}
+
+export async function unloadNativeAudio() {
+  return getPlugin().unload();
 }
 
 export async function seekNativeAudio(positionSeconds: number) {
