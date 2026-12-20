@@ -109,7 +109,7 @@ import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCa
 import { Capacitor } from "@capacitor/core";
 import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
-import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, type NativeAudioStatus } from "@/lib/nativeAudio";
+import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -963,7 +963,7 @@ const Sing = () => {
       alive = false;
       if (pollTimer) clearInterval(pollTimer);
       if (listener) void listener.remove();
-      void pauseNativeAudio().catch(() => {});
+      void unloadNativeAudio().catch(() => {});
       stopAnalysis();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
