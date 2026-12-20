@@ -12,7 +12,7 @@ describe("shared application components", () => {
       .filter((path) => !path.includes("/ui/") && !path.includes("/__tests__/") && !path.endsWith(".test.tsx"))
       .map((path) => path.split("/").pop()!)
       .sort();
-    expect(discovered).toEqual(["AuthCallbackGate.tsx", "AudioDebugOverlay.tsx", "CastControl.tsx", "PartyLeaderboard.tsx", "SeparationWaitScreen.tsx", "VocalsIcon.tsx"].sort());
+    expect(discovered).toEqual(["AndroidPushRegistration.tsx", "AuthCallbackGate.tsx", "AudioDebugOverlay.tsx", "CastControl.tsx", "PartyLeaderboard.tsx", "SeparationWaitScreen.tsx", "VocalsIcon.tsx"].sort());
   });
   it("PartyLeaderboard renders its loading state for a new stage", () => {
     const html = renderToString(<PartyLeaderboard stageId="stage-test" />);
