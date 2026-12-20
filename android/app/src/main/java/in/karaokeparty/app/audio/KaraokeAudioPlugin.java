@@ -198,7 +198,9 @@ public final class KaraokeAudioPlugin extends Plugin {
 
     private JSObject status() {
         JSObject result = new JSObject();
-        result.put("loaded", instrumental != null && instrumentalUrl != null);\n        result.put("ready", instrumental != null && instrumental.getPlaybackState() == Player.STATE_READY);\n        result.put("ended", instrumental != null && instrumental.getPlaybackState() == Player.STATE_ENDED);
+        result.put("loaded", instrumental != null && instrumentalUrl != null);
+        result.put("ready", instrumental != null && instrumental.getPlaybackState() == Player.STATE_READY);
+        result.put("ended", instrumental != null && instrumental.getPlaybackState() == Player.STATE_ENDED);
         result.put("playing", instrumental != null && instrumental.isPlaying());
         result.put("positionMs", instrumental == null ? 0 : instrumental.getCurrentPosition());
         result.put("durationMs", instrumental == null || instrumental.getDuration() == C.TIME_UNSET ? 0 : instrumental.getDuration());
@@ -211,7 +213,12 @@ public final class KaraokeAudioPlugin extends Plugin {
         return result;
     }
 
-    private void notifyPlaybackState() {\n        JSObject event = status();\n        notifyListeners("playbackState", event);\n    }\n\n    private String describeOutputs() {
+    private void notifyPlaybackState() {
+        JSObject event = status();
+        notifyListeners("playbackState", event);
+    }
+
+    private String describeOutputs() {
         try {
             AudioManager manager = (AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
             StringBuilder value = new StringBuilder();
