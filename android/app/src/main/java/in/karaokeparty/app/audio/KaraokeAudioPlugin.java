@@ -67,6 +67,8 @@ public final class KaraokeAudioPlugin extends Plugin {
         ExoPlayer player = new ExoPlayer.Builder(getContext()).build();
         player.setAudioAttributes(attributes, true);
         player.addListener(new Player.Listener() {
+            @Override public void onPlaybackStateChanged(int state) { notifyPlaybackState(); }
+            @Override public void onIsPlayingChanged(boolean isPlaying) { notifyPlaybackState(); }
             @Override public void onPlayerError(PlaybackException error) {
                 Log.e(TAG, "Native playback error", error);
                 JSObject event = new JSObject();
@@ -196,7 +198,7 @@ public final class KaraokeAudioPlugin extends Plugin {
 
     private JSObject status() {
         JSObject result = new JSObject();
-        result.put("loaded", instrumental != null && instrumentalUrl != null);
+        result.put("loaded", instrumental != null && instrumentalUrl != null);\n        result.put("ready", instrumental != null && instrumental.getPlaybackState() == Player.STATE_READY);\n        result.put("ended", instrumental != null && instrumental.getPlaybackState() == Player.STATE_ENDED);
         result.put("playing", instrumental != null && instrumental.isPlaying());
         result.put("positionMs", instrumental == null ? 0 : instrumental.getCurrentPosition());
         result.put("durationMs", instrumental == null || instrumental.getDuration() == C.TIME_UNSET ? 0 : instrumental.getDuration());
@@ -209,7 +211,7 @@ public final class KaraokeAudioPlugin extends Plugin {
         return result;
     }
 
-    private String describeOutputs() {
+    private void notifyPlaybackState() {\n        JSObject event = status();\n        notifyListeners("playbackState", event);\n    }\n\n    private String describeOutputs() {
         try {
             AudioManager manager = (AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
             StringBuilder value = new StringBuilder();
