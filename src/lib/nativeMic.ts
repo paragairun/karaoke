@@ -422,11 +422,14 @@ async function stopNativeMicInternal(): Promise<void> {
  * component has requested shutdown.
  */
 export function stopNativeMic(): Promise<void> {
-  if (nativeStopInFlight) return nativeStopInFlight;
+  if (nativeStopInFlight && !nativeStartInFlight) return nativeStopInFlight;
 
+  const pendingStop = nativeStopInFlight;
+  const pendingStart = nativeStartInFlight;
   const stopping = (async () => {
-    if (nativeStartInFlight) {
-      try { await nativeStartInFlight; } catch { /* failed startup cleans itself up */ }
+    if (pendingStop) await pendingStop;
+    if (pendingStart) {
+      try { await pendingStart; } catch { /* failed startup cleans itself up */ }
     }
     await stopNativeMicInternal();
   })();
