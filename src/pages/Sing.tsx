@@ -440,8 +440,8 @@ const Sing = () => {
     [],
   );
   const useNativeMic = useMemo(
-    () => new URLSearchParams(window.location.search).has('nativeMic') || livePAOptIn,
-    [livePAOptIn],
+    () => androidNativeAudio || new URLSearchParams(window.location.search).has('nativeMic') || livePAOptIn,
+    [androidNativeAudio, livePAOptIn],
   );
 
   // Live PA is intentionally hidden unless explicitly opted into on a native
@@ -500,6 +500,7 @@ const Sing = () => {
     // the web and on an APK without the plugin, so the default path is
     // untouched until this has been confirmed on a real car.
     preferNativeMic: useNativeMic,
+    requireNativeMic: androidNativeAudio,
     // Only when explicitly asked for — see useLatencyCalibration above.
     // Without a URL the hook builds no envelope, measures nothing, and leaves
     // the timing offset at zero, which is exactly the behaviour that shipped
