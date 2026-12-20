@@ -201,6 +201,25 @@ public final class KaraokeAudioPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void unload(PluginCall call) {
+        main.post(() -> {
+            main.removeCallbacks(syncGuide);
+            if (instrumental != null) {
+                instrumental.stop();
+                instrumental.clearMediaItems();
+            }
+            if (guide != null) {
+                guide.stop();
+                guide.clearMediaItems();
+            }
+            instrumentalUrl = null;
+            guideUrl = null;
+            guideEnabled = false;
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void getStatus(PluginCall call) {
         main.post(() -> call.resolve(status()));
     }
