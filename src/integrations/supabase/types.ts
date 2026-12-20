@@ -14,6 +14,30 @@ export type Database = {
   }
   public: {
     Tables: {
+      android_push_tokens: {
+        Row: {
+          token: string
+          user_id: string
+          platform: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          token: string
+          user_id: string
+          platform?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          token?: string
+          user_id?: string
+          platform?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null
