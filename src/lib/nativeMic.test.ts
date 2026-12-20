@@ -290,6 +290,25 @@ describe('stopNativeMic', () => {
     await expect(stopNativeMic()).resolves.toBeUndefined();
   });
 
+  it('cleans up a native start that resolves after shutdown was requested', async () => {
+    let resolveStart!: (value: { source: string; sampleRate: number; hopSamples: number }) => void;
+    fakePlugin.start.mockReturnValue(new Promise(resolve => {
+      resolveStart = resolve;
+    }));
+
+    const starting = startNativeMic(() => {});
+    const startupRejection = expect(starting).rejects.toThrow('cancelled by shutdown');
+    await vi.waitFor(() => expect(fakePlugin.start).toHaveBeenCalledTimes(1));
+
+    const stopping = stopNativeMic();
+    resolveStart({ source: 'unprocessed', sampleRate: 16000, hopSamples: 512 });
+
+    await Promise.all([startupRejection, stopping]);
+    // Startup's cancellation cleanup and the explicit stop both make a
+    // best-effort stop, so a late AudioRecord start cannot remain active.
+    expect(fakePlugin.stop.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
   it('settles failed startup when native cleanup never responds', async () => {
     vi.useFakeTimers();
     fakePlugin.start.mockRejectedValue(new Error('mic busy'));
