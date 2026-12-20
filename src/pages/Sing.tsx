@@ -911,6 +911,63 @@ const Sing = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track?.audioUrl, separatedAudio?.instrumentalUrl, isTestPlayerMode, session?.access_token]);
 
+  // Android-native player setup. ExoPlayer owns instrumental and guide stems;
+  // its master clock is polled for lyrics, scoring and completion.
+  useEffect(() => {
+    if (!androidNativeAudio || !track) return;
+    const backing = separatedAudio?.instrumentalUrl ?? (isTestPlayerMode ? track.audioUrl : null);
+    if (!backing) return;
+    let alive = true;
+    let listener: { remove: () => Promise<void> } | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    setIsPlayerReady(false); setIsPlaying(false); setCurrentTime(0); setDuration(0);
+    nativePositionRef.current = 0;
+    const apply = (status: NativeAudioStatus) => {
+      if (!alive) return;
+      const position = Math.max(0, status.positionMs / 1000);
+      const step = position - nativePositionRef.current;
+      if (status.playing && step > 0 && step < 1.5) playedSecondsRef.current += step;
+      nativePositionRef.current = position;
+      setCurrentTime(position); setIsPlaying(status.playing);
+      if (status.durationMs > 0) {
+        const d = status.durationMs / 1000;
+        setDuration(trackDurationSecs > 0 ? Math.min(d, trackDurationSecs) : d);
+      }
+      if (status.ready) setIsPlayerReady(true);
+      const limit = trackDurationSecs > 0 ? trackDurationSecs : (status.durationMs > 0 ? status.durationMs / 1000 : Infinity);
+      if ((status.ended || (status.playing && position >= limit - 0.5)) && !showResults) {
+        void pauseNativeAudio().catch(() => {}); setIsPlaying(false); setShowResults(true);
+      }
+    };
+    const initialise = async () => {
+      try {
+        await loadNativeAudio(backing, separatedAudio?.vocalsUrl ?? null);
+        await setNativeAudioVolumes(1, getVocalsOutputVolume(vocalsVolume));
+        await setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0);
+        listener = await addNativeAudioStateListener(apply);
+        const poll = async () => { try { apply(await getNativeAudioStatus()); } catch (e) { console.error("[sing/native] status error", e); } };
+        await poll(); pollTimer = setInterval(() => { void poll(); }, 200);
+      } catch (error) {
+        console.error("[sing/native] setup failed", error);
+        if (alive) toast({ title: "Native audio could not be started", description: error instanceof Error ? error.message : "Please restart the app and try again.", variant: "destructive" });
+      }
+    };
+    void initialise();
+    return () => {
+      alive = false;
+      if (pollTimer) clearInterval(pollTimer);
+      if (listener) void listener.remove();
+      void pauseNativeAudio().catch(() => {});
+      stopAnalysis();
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [androidNativeAudio, track?.id, separatedAudio?.instrumentalUrl, separatedAudio?.vocalsUrl, isTestPlayerMode]);
+
+  useEffect(() => {
+    if (!androidNativeAudio || !isPlayerReady) return;
+    void setNativeAudioVolumes(1, getVocalsOutputVolume(vocalsVolume)).catch(e => console.warn("[sing/native] volume update failed", e));
+    void setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0).catch(e => console.warn("[sing/native] guide update failed", e));
+  }, [androidNativeAudio, isPlayerReady, vocalsEnabled, vocalsVolume]);
   // Single source of truth for "should the vocals guide be silent right
   // now" -- used identically in all three places that touch this audio
   // element (creation, playback sync, volume sync). Previously each place
