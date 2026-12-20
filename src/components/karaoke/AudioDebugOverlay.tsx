@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import type { AudioRoutingInfo } from "@/lib/audioPermissions";
+import type { NativeMicDiagnostics } from "@/lib/nativeMic";
 
 type Debug = {
   micActive: boolean;
@@ -25,6 +26,7 @@ type Debug = {
    * which AudioRecord source opened, and `frames` climbing says audio is
    * genuinely arriving rather than the plugin merely having started.
    */
+  nativeStartup?: NativeMicDiagnostics;
   nativeMic?: {
     active: boolean;
     source?: string;
@@ -56,6 +58,18 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
     `refActive      ${!!debug.referenceActive}`,
     `outputDelay    ${typeof debug.outputDelayMs === "number" ? debug.outputDelayMs.toFixed(0) + "ms" : "-"}`,
     debug.micError ? `micError       ${debug.micError}` : null,
+    debug.nativeStartup ? [
+      `--- native startup ---`,
+      `stage          ${debug.nativeStartup.stage}`,
+      `detail         ${debug.nativeStartup.detail}`,
+      `frames         ${debug.nativeStartup.frames}`,
+      `lastFrameLevel ${fmt(debug.nativeStartup.lastFrameLevel ?? undefined)}`,
+      `lastFrameAt    ${debug.nativeStartup.lastFrameAt ? new Date(debug.nativeStartup.lastFrameAt).toISOString() : "-"}`,
+      `permission     ${debug.nativeStartup.info?.hasPermission ?? "-"}`,
+      `usableInput    ${debug.nativeStartup.info?.hasUsableMic ?? "-"}`,
+      `inputs         ${debug.nativeStartup.info?.inputs ?? "-"}`,
+      debug.nativeStartup.error ? `startupError   ${debug.nativeStartup.error}` : null,
+    ].filter(Boolean).join("\\n") : null,
     debug.nativeMic ? [
       `--- native mic ---`,
       `active         ${debug.nativeMic.active}`,
@@ -125,6 +139,22 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
             <span>{typeof debug.outputDelayMs === "number" && debug.outputDelayMs > 0
               ? `${debug.outputDelayMs.toFixed(0)}ms` : "uncalibrated"}</span>
           </div>
+          {debug.nativeStartup && (
+            <div className="mt-2 pt-2 border-t border-border space-y-1">
+              <p className="text-muted-foreground font-medium">Native microphone diagnostics</p>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground shrink-0">stage</span>
+                <span className="text-right break-words font-medium">{debug.nativeStartup.stage}</span>
+              </div>
+              <p className="text-muted-foreground break-words">{debug.nativeStartup.detail}</p>
+              <div className="flex justify-between"><span className="text-muted-foreground">PCM frames</span><span>{debug.nativeStartup.frames}</span></div>
+              <div className="flex justify-between"><span className="text-muted-foreground">last native RMS</span><span>{fmt(debug.nativeStartup.lastFrameLevel ?? undefined)}</span></div>
+              <div className="flex justify-between"><span className="text-muted-foreground">permission</span><span>{debug.nativeStartup.info?.hasPermission ?? "-"}</span></div>
+              <div className="flex justify-between"><span className="text-muted-foreground">usable input</span><span>{String(debug.nativeStartup.info?.hasUsableMic ?? "-")}</span></div>
+              <p className="text-muted-foreground break-words">Inputs: {debug.nativeStartup.info?.inputs ?? "-"}</p>
+              {debug.nativeStartup.error && <p className="text-destructive break-words">{debug.nativeStartup.error}</p>}
+            </div>
+          )}
           {/* Native capture — the Android plugin, when ?nativeMic=1 is on.
               `source` naming "unprocessed" means Android was never asked for
               the voice path, which is the whole reason a car head unit can
