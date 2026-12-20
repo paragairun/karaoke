@@ -115,6 +115,7 @@ export function decodePcmFrame(base64: string, gain = ANALYSIS_GAIN): Float32Arr
 // ─── Plugin access ───────────────────────────────────────────────────────────
 
 interface KaraokeMicPlugin {
+  ping(): Promise<{ pong: boolean; plugin: string; version: number }>;
   isAvailable(): Promise<NativeMicInfo & { available: boolean }>;
   start(): Promise<NativeMicInfo>;
   stop(): Promise<void>;
@@ -278,7 +279,16 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
           nativeTrace: 'listener registration failed: ' + String(traceError),
         });
       }
-      mark('dispatching isAvailable', 'Calling the native KaraokeMic.isAvailable() bridge method.');
+      mark('dispatching native ping', 'Calling KaraokeMic.ping() to prove this installed APK can dispatch to this exact Java plugin.');
+      console.info('[nativeMic] dispatching native ping', { probeId });
+      const ping = await withNativeMicTimeout('native plugin ping', Promise.resolve().then(() => p.ping()), 4000);
+      if (!ping?.pong || ping.plugin !== 'KaraokeMic' || ping.version !== 1) {
+        throw new Error('Native KaraokeMic ping returned an unexpected response: ' + JSON.stringify(ping));
+      }
+      mark('native ping succeeded', 'Java plugin responded: ' + ping.plugin + ' v' + ping.version + '.', {
+        nativeTrace: 'ping=ok; plugin=' + ping.plugin + '; version=' + ping.version,
+      });
+      mark('dispatching isAvailable', 'Ping succeeded. Calling the native KaraokeMic.isAvailable() bridge method.');
       console.info('[nativeMic] dispatching isAvailable', { probeId });
       const info = await withNativeMicTimeout('availability bridge response', Promise.resolve().then(() => p.isAvailable()), 8000);
       const availableInfo = info && info.available ? info : null;
