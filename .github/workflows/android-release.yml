@@ -1,7 +1,7 @@
 # =============================================================================
 # .github/workflows/android-release.yml
 # =============================================================================
-# Builds a signed Android App Bundle (.aab) ready for Play Store upload.
+# Builds a signed Android App Bundle (.aab) for Play Store and an installable APK for device testing.
 # Triggered manually (Actions -> Build Android Release AAB -> Run workflow),
 # or by pushing a tag like "android-v1.4.0".
 #
@@ -29,7 +29,7 @@
 #   ANDROID_KEY_PASSWORD      -- the key password (often same as store password)
 # =============================================================================
 
-name: Build Android Release AAB
+name: Build Android Release (AAB + APK)
 
 on:
   workflow_dispatch:
@@ -187,7 +187,7 @@ jobs:
         run: |
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
 
-      - name: Build signed AAB
+      - name: Build signed AAB and installable APK
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -204,7 +204,7 @@ jobs:
           #    not found for signing config 'externalOverride'"
           # even though the file was correctly sitting at app/release.keystore.
           KEYSTORE_PATH="$(pwd)/app/release.keystore"
-          ./gradlew bundleRelease \
+          ./gradlew bundleRelease assembleRelease \
             -PappVersionCode="$APP_VERSION_CODE" \
             -PappVersionName="$APP_VERSION_NAME" \
             -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
@@ -256,9 +256,30 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload AAB artifact
+      - name: Upload AAB artifact (Play Store)
         uses: actions/upload-artifact@v4
         with:
-          name: karaokeparty-${{ steps.version.outputs.name }}-vc${{ steps.version.outputs.code }}
+          name: karaokeparty-${{ steps.version.outputs.name }}-vc${{ steps.version.outputs.code }}-aab
           path: android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30
+
+      - name: Verify signed APK for device testing
+        working-directory: android
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          if [[ ! -s "$APK" ]]; then
+            echo "::error::Release APK was not produced at $APK"
+            exit 1
+          fi
+          apksigner verify --verbose "$APK"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$APK" | grep -qx 'in.karaokeparty.app'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$APK"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-name "$APK"
+
+      - name: Upload APK artifact (direct Android installation)
+        uses: actions/upload-artifact@v4
+        with:
+          name: karaokeparty-${{ steps.version.outputs.name }}-vc${{ steps.version.outputs.code }}-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
