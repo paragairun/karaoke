@@ -263,7 +263,7 @@ describe('stopNativeMic', () => {
     expect(fakePlugin.stop).toHaveBeenCalled();
   });
 
-  it('honours a second stop when a new start was queued behind the first stop', async () => {
+  it('cancels a start queued behind shutdown when a second stop is requested', async () => {
     await probeNativeMic();
 
     let resolveFirstStop!: () => void;
@@ -275,13 +275,14 @@ describe('stopNativeMic', () => {
     await vi.waitFor(() => expect(fakePlugin.stop).toHaveBeenCalledTimes(1));
 
     const queuedStart = startNativeMic(() => {});
+    const startupRejection = expect(queuedStart).rejects.toThrow('cancelled by shutdown');
     const secondStop = stopNativeMic();
     resolveFirstStop();
 
-    await Promise.all([firstStop, queuedStart, secondStop]);
-    expect(fakePlugin.start).toHaveBeenCalledTimes(1);
-    // Initial stop, startNativeMic's pre-capture cleanup, and the second stop.
-    expect(fakePlugin.stop).toHaveBeenCalledTimes(3);
+    await Promise.all([firstStop, startupRejection, secondStop]);
+    // A queued start invalidated by the second stop must never reach AudioRecord.start().
+    expect(fakePlugin.start).not.toHaveBeenCalled();
+    expect(fakePlugin.stop).toHaveBeenCalledTimes(2);
   });
 
   it('survives a plugin that throws on stop', async () => {
