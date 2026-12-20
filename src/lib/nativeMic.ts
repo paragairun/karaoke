@@ -284,9 +284,10 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
 /**
  * Starts native capture and calls `onFrame` about 31 times a second.
  *
- * Returns null if native capture is not available, in which case the caller
- * should open getUserMedia as before. Throws only if the plugin is present and
- * the microphone genuinely could not be opened — a case worth surfacing.
+ * Returns null if native capture is not available. Optional callers may
+ * choose a browser capture path; Android's required-native mode must surface
+ * that outcome as an error instead of falling back. Throws when a registered
+ * native plugin cannot open the microphone.
  */
 export function startNativeMic(
   onFrame: (frame: NativeMicFrame) => void,
