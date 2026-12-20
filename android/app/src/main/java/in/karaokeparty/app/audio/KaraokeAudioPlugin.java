@@ -59,13 +59,14 @@ public final class KaraokeAudioPlugin extends Plugin {
         }
     };
 
-    private ExoPlayer createPlayer() {
+    private ExoPlayer createPlayer(boolean manageAudioFocus) {
         AudioAttributes attributes = new AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
         ExoPlayer player = new ExoPlayer.Builder(getContext()).build();
-        player.setAudioAttributes(attributes, true);
+        player.setAudioAttributes(attributes, manageAudioFocus);
+        player.setHandleAudioBecomingNoisy(true);
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int state) { notifyPlaybackState(); }
             @Override public void onIsPlayingChanged(boolean isPlaying) { notifyPlaybackState(); }
@@ -80,8 +81,8 @@ public final class KaraokeAudioPlugin extends Plugin {
     }
 
     private void ensurePlayers() {
-        if (instrumental == null) instrumental = createPlayer();
-        if (guide == null) guide = createPlayer();
+        if (instrumental == null) instrumental = createPlayer(true);
+        if (guide == null) guide = createPlayer(false);
     }
 
     @PluginMethod
