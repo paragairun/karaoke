@@ -128,9 +128,9 @@ describe('probeNativeMic', () => {
   });
 
   it('returns null on an APK older than the plugin', async () => {
-    // server.url means this JavaScript ships independently of the APK and is
-    // usually newer than it. A build without the native implementation must
-    // degrade to the web path, not throw on the way into a song.
+    // server.url means this JavaScript ships independently of the APK and can
+    // be newer than it. The probe reports the missing native implementation;
+    // the caller decides whether browser capture is permitted for its mode.
     fakePlugin.isAvailable.mockRejectedValue(new Error('not implemented'));
     expect(await probeNativeMic()).toBeNull();
   });
@@ -154,8 +154,10 @@ describe('probeNativeMic', () => {
 
     const first = probeNativeMic();
     const second = probeNativeMic();
-    await vi.waitFor(() => expect(registerPluginCalls).toBe(1));
-    expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(registerPluginCalls).toBe(1);
+      expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
+    });
 
     const available = { available: true, sampleRate: 16000, hopSamples: 512 };
     resolveAvailability(available);
