@@ -114,6 +114,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe('probeNativeMic', () => {
@@ -287,6 +288,27 @@ describe('stopNativeMic', () => {
     await startNativeMic(() => {});
     fakePlugin.stop.mockRejectedValue(new Error('already stopped'));
     await expect(stopNativeMic()).resolves.toBeUndefined();
+  });
+
+  it('settles failed startup when native cleanup never responds', async () => {
+    vi.useFakeTimers();
+    fakePlugin.start.mockRejectedValue(new Error('mic busy'));
+    fakePlugin.stop.mockImplementation(() => new Promise<void>(() => {}));
+
+    const starting = startNativeMic(() => {});
+    await vi.runAllTimersAsync();
+
+    await expect(starting).rejects.toThrow('mic busy');
+  });
+
+  it('bounds a native shutdown bridge call that never responds', async () => {
+    vi.useFakeTimers();
+    fakePlugin.stop.mockImplementation(() => new Promise<void>(() => {}));
+
+    const stopping = stopNativeMic();
+    await vi.runAllTimersAsync();
+
+    await expect(stopping).resolves.toBeUndefined();
   });
 });
 
