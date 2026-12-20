@@ -513,6 +513,19 @@ const Sing = () => {
   });
   const totalScore = metrics.totalScore;
 
+  // Surface native capture failures on the page. The hook owns the async
+  // startup and records failures in micError rather than throwing to the
+  // button handler, so without this feedback the mic control simply appears
+  // not to respond.
+  useEffect(() => {
+    if (!micError) return;
+    toast({
+      title: "Microphone unavailable",
+      description: micError,
+      variant: "destructive",
+    });
+  }, [micError, toast]);
+
   // Android releases microphone capture and Live PA when the app leaves the
   // foreground. Mirror that lifecycle in React so the mic indicator cannot
   // remain stale after resume; playback also pauses and requires an explicit
