@@ -31,7 +31,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public final class KaraokeAudioPlugin extends Plugin {
     private static final String TAG = "KaraokeAudio";
     private static final long SYNC_INTERVAL_MS = 250;
-    private static final long MAX_SYNC_DRIFT_MS = 100;
+    private static final long MAX_SYNC_DRIFT_MS = 500;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private ExoPlayer instrumental;
@@ -46,10 +46,16 @@ public final class KaraokeAudioPlugin extends Plugin {
     private final Runnable syncGuide = new Runnable() {
         @Override public void run() {
             if (released) return;
-            if (instrumental != null && guide != null && instrumental.isPlaying() && guideEnabled) {
+            // Do not seek a guide player while it is buffering. A seek during
+            // BUFFERING restarts its load and can keep the vocal stem from ever
+            // becoming playable on slower Bluetooth/network combinations.
+            if (instrumental != null && guide != null && instrumental.isPlaying()
+                    && guideEnabled && guide.getPlaybackState() == Player.STATE_READY
+                    && guide.isPlaying()) {
                 long master = instrumental.getCurrentPosition();
                 long secondary = guide.getCurrentPosition();
                 if (Math.abs(master - secondary) > MAX_SYNC_DRIFT_MS) {
+                    Log.i(TAG, "Correcting guide drift: " + (secondary - master) + " ms");
                     guide.seekTo(master);
                 }
             }
