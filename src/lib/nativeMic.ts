@@ -219,7 +219,12 @@ async function startNativeMicOnce(
   await withNativeMicTimeout('stop previous capture', stopNativeMic());
 
   console.info('[nativeMic] stage: register frame listener');
+  let firstFrameLogged = false;
   listener = await withNativeMicTimeout('frame listener registration', p.addListener('frame', e => {
+    if (!firstFrameLogged) {
+      firstFrameLogged = true;
+      console.info('[nativeMic] first PCM frame received:', { seq: e.seq, sampleRate: e.sampleRate, bytesBase64: e.pcm?.length ?? 0 });
+    }
     onFrame({
       samples: decodePcmFrame(e.pcm),
       level: e.rms * ANALYSIS_GAIN,
