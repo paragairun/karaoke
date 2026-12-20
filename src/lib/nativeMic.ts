@@ -148,9 +148,9 @@ let nativeMicDiagnostics: NativeMicDiagnostics = {
 };
 const nativeMicDiagnosticListeners = new Set<(value: NativeMicDiagnostics) => void>();
 
-function updateNativeMicDiagnostics(patch: Partial<NativeMicDiagnostics>) {
+function updateNativeMicDiagnostics(patch: Partial<NativeMicDiagnostics>, notify = true) {
   nativeMicDiagnostics = { ...nativeMicDiagnostics, ...patch, updatedAt: Date.now() };
-  nativeMicDiagnosticListeners.forEach(listener => listener({ ...nativeMicDiagnostics }));
+  if (notify) nativeMicDiagnosticListeners.forEach(listener => listener({ ...nativeMicDiagnostics }));
 }
 
 export function getNativeMicDiagnostics(): NativeMicDiagnostics {
@@ -301,7 +301,7 @@ async function startNativeMicOnce(
       lastFrameAt: Date.now(),
       info,
       error: null,
-    });
+    }, nativeMicDiagnostics.frames === 1 || nativeMicDiagnostics.frames % 8 === 0);
     onFrame({
       samples: decodePcmFrame(e.pcm),
       level: e.rms * ANALYSIS_GAIN,
@@ -315,7 +315,11 @@ async function startNativeMicOnce(
     console.info('[nativeMic] stage: AudioRecord start');
     const started = await withNativeMicTimeout('AudioRecord start', p.start());
     const merged = { ...info, ...started };
-    updateNativeMicDiagnostics({
+    updateNativeMicDiagnostics(nativeMicDiagnostics.frames > 0 ? {
+      stage: 'receiving PCM frames',
+      detail: `Native audio frames are arriving (${nativeMicDiagnostics.frames} received so far).`,
+      info: merged,
+    } : {
       stage: 'AudioRecord started; waiting for PCM',
       detail: 'Native start() resolved. Waiting for the first PCM frame event.',
       info: merged,
