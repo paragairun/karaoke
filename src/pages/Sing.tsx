@@ -107,6 +107,7 @@ import { setMediaSession, getAudioRoutingInfo, type AudioRoutingInfo } from "@/l
 import { holdAutoReload } from "@/lib/appVersion";
 import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
+import { App } from "@capacitor/app";
 import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
 import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, addNativeAudioErrorListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
@@ -511,6 +512,30 @@ const Sing = () => {
     backingTrackUrl: useLatencyCalibration ? separatedAudio?.instrumentalUrl : undefined,
   });
   const totalScore = metrics.totalScore;
+
+  // Android releases microphone capture and Live PA when the app leaves the
+  // foreground. Mirror that lifecycle in React so the mic indicator cannot
+  // remain stale after resume; playback also pauses and requires an explicit
+  // Play action when the user returns.
+  useEffect(() => {
+    if (!androidNativeAudio) return;
+    let alive = true;
+    let handle: { remove: () => Promise<void> } | null = null;
+    App.addListener('appStateChange', ({ isActive }) => {
+      if (!alive || isActive) return;
+      void pauseNativeAudio().catch(() => {});
+      stopAnalysis();
+      setIsPlaying(false);
+      setLivePAEnabled(false);
+    }).then(result => {
+      if (alive) handle = result;
+      else void result.remove();
+    }).catch(error => console.warn('[sing/native] app lifecycle listener failed', error));
+    return () => {
+      alive = false;
+      if (handle) void handle.remove();
+    };
+  }, [androidNativeAudio, stopAnalysis]);
 
   const showAudioDebug = new URLSearchParams(window.location.search).get('debugAudio') === '1';
 
