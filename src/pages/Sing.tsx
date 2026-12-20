@@ -241,7 +241,7 @@ function ScoreBreakdown({
 
 // Guide vocals start very quietly. The UI slider uses a squared response curve
 // so its lower range provides finer control over loud, normalised vocal stems.
-const DEFAULT_VOCALS_VOLUME = 15;
+const DEFAULT_VOCALS_VOLUME = 30;
 const getVocalsOutputVolume = (sliderPercent: number) => {
   const normalized = Math.max(0, Math.min(100, sliderPercent)) / 100;
   return normalized * normalized;
