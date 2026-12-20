@@ -247,8 +247,8 @@ describe('stopNativeMic', () => {
     await probeNativeMic();
 
     let resolveFirstStop!: () => void;
-    fakePlugin.stop.mockImplementationOnce(() => new Promise(resolve => {
-      resolveFirstStop = resolve;
+    fakePlugin.stop.mockImplementationOnce(() => new Promise<void>(resolve => {
+      resolveFirstStop = () => resolve();
     }));
 
     const firstStop = stopNativeMic();
