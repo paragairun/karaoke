@@ -1,0 +1,193 @@
+# =============================================================================
+# .github/workflows/android-apk.yml
+# =============================================================================
+# Builds a signed, directly installable Android APK for device testing.
+# Run manually from GitHub Actions -> Build Android Test APK -> Run workflow.
+#
+# This is intentionally separate from android-release.yml. It does not build
+# or upload an AAB and does not affect the Play Store release workflow.
+#
+# Required Actions secrets:
+#   GOOGLE_SERVICES_JSON_BASE64
+#   ANDROID_KEYSTORE_BASE64
+#   ANDROID_KEYSTORE_PASSWORD
+#   ANDROID_KEY_ALIAS
+#   ANDROID_KEY_PASSWORD
+# =============================================================================
+
+name: Build Android Test APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version name shown in Android app (optional)"
+        required: false
+        default: ""
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    env:
+      LIVE_SITE_URL: https://karaokeparty.in
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compute app version
+        id: version
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          CODE=$(( ( $(date -u +%s) - 1704067200 ) / 60 ))
+          if [[ -n "${INPUT_VERSION_NAME}" ]]; then
+            NAME="${INPUT_VERSION_NAME}"
+          else
+            NAME="$(date -u +%Y.%m.%d).test.${GITHUB_RUN_NUMBER}"
+          fi
+          if ! [[ "${NAME}" =~ ^[0-9A-Za-z._-]{1,40}$ ]]; then
+            echo "::error::Invalid version name '${NAME}' (letters, digits, . _ - only)"
+            exit 1
+          fi
+          echo "code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "Building test APK ${NAME} (versionCode ${CODE})"
+
+      - name: Restore Firebase Android configuration
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GOOGLE_SERVICES_JSON_BASE64}" ]]; then
+            echo "::error::Add GOOGLE_SERVICES_JSON_BASE64 to GitHub Actions secrets."
+            exit 1
+          fi
+          printf "%s" "${GOOGLE_SERVICES_JSON_BASE64}" | base64 --decode > android/app/google-services.json
+          jq -e '[.client[] | select(.client_info.android_client_info.package_name == "in.karaokeparty.app")] | length == 1' android/app/google-services.json >/dev/null
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build web app
+        run: bun run build
+
+      - name: Sync Capacitor Android platform
+        run: npx cap sync android
+
+      - name: Verify app loads the live website
+        run: |
+          set -euo pipefail
+          CFG=android/app/src/main/assets/capacitor.config.json
+          URL=$(jq -r '.server.url // empty' "$CFG")
+          BASE="${URL%%\#*}"
+          BASE="${BASE%%\?*}"
+          BASE="${BASE%/}"
+          EXPECTED="${LIVE_SITE_URL%/}"
+          if [[ "${BASE}" != "${EXPECTED}" ]]; then
+            echo "::error::Expected server.url origin ${EXPECTED}; found '${URL}'."
+            exit 1
+          fi
+          echo "OK: APK will load ${BASE}"
+
+      - name: Remove unused bundled web app
+        run: |
+          set -euo pipefail
+          PUB=android/app/src/main/assets/public
+          if [[ ! -d "${PUB}" ]]; then
+            echo "::error::${PUB} does not exist after Capacitor sync."
+            exit 1
+          fi
+          rm -rf "${PUB:?}"/*
+          cat > "${PUB}/index.html" <<'HTML'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>KaraokeParty</title></head>
+          <body style="font-family:system-ui,sans-serif;text-align:center;padding:3rem 1.5rem">
+          <h1>KaraokeParty</h1><p>This app needs an internet connection. Please reconnect and reopen the app.</p>
+          </body>
+          </html>
+          HTML
+          if find "${PUB}" -type f \( -name '*.js' -o -name '*.mjs' \) | grep -q .; then
+            echo "::error::JavaScript remains in the stripped web asset directory."
+            exit 1
+          fi
+
+      - name: Decode Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" ]]; then
+            echo "::error::Add ANDROID_KEYSTORE_BASE64 to GitHub Actions secrets."
+            exit 1
+          fi
+          printf "%s" "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > android/app/release.keystore
+
+      - name: Build signed APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          KEYSTORE_PATH="$(pwd)/app/release.keystore"
+          ./gradlew assembleRelease \
+            -PappVersionCode="$APP_VERSION_CODE" \
+            -PappVersionName="$APP_VERSION_NAME" \
+            -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+
+      - name: Verify APK signature and manifest
+        env:
+          EXPECTED_CODE: ${{ steps.version.outputs.code }}
+          EXPECTED_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          APKANALYZER="$(find "$ANDROID_HOME" -type f -name apkanalyzer | head -n 1)"
+          test -n "$APKSIGNER"
+          test -n "$APKANALYZER"
+          "$APKSIGNER" verify --verbose "$APK"
+          APP_ID=$("$APKANALYZER" manifest application-id "$APK")
+          VERSION_CODE=$("$APKANALYZER" manifest version-code "$APK")
+          VERSION_NAME=$("$APKANALYZER" manifest version-name "$APK")
+          [[ "$APP_ID" == "in.karaokeparty.app" ]]
+          [[ "$VERSION_CODE" == "$EXPECTED_CODE" ]]
+          [[ "$VERSION_NAME" == "$EXPECTED_NAME" ]]
+          {
+            echo "### Android test APK: $VERSION_NAME"
+            echo ""
+            echo "- Application ID: `$APP_ID`"
+            echo "- Version code: `$VERSION_CODE`"
+            echo "- Opens live site: $LIVE_SITE_URL"
+            echo "- Signature verification: passed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: karaokeparty-test-${{ steps.version.outputs.name }}-vc${{ steps.version.outputs.code }}
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
+
+      - name: Clean up signing and Firebase credentials
+        if: always()
+        run: rm -f android/app/release.keystore android/app/google-services.json
