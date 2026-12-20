@@ -244,23 +244,23 @@ describe('stopNativeMic', () => {
     await expect(stopNativeMic()).resolves.toBeUndefined();
   });
 
-  it('waits for an in-flight native start, then stops the session it opened', async () => {
+  it('cancels an in-flight native start before completing shutdown', async () => {
     let resolveStart!: (value: { source: string; sampleRate: number; hopSamples: number }) => void;
     fakePlugin.start.mockReturnValue(new Promise(resolve => {
       resolveStart = resolve;
     }));
 
     const starting = startNativeMic(() => {});
+    const startupRejection = expect(starting).rejects.toThrow('cancelled by shutdown');
     await vi.waitFor(() => expect(fakePlugin.start).toHaveBeenCalledTimes(1));
-    const stopCallsBefore = fakePlugin.stop.mock.calls.length;
     const stopping = stopNativeMic();
 
-    // The public stop must not race the still-pending native start().
-    expect(fakePlugin.stop).toHaveBeenCalledTimes(stopCallsBefore);
+    // Shutdown invalidates the pending startup; when the bridge eventually
+    // resolves, startup must clean up rather than report an active capture.
     resolveStart({ source: 'unprocessed', sampleRate: 16000, hopSamples: 512 });
 
-    await Promise.all([starting, stopping]);
-    expect(fakePlugin.stop).toHaveBeenCalledTimes(stopCallsBefore + 1);
+    await Promise.all([startupRejection, stopping]);
+    expect(fakePlugin.stop).toHaveBeenCalled();
   });
 
   it('honours a second stop when a new start was queued behind the first stop', async () => {
