@@ -1,3 +1,5 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
 // =============================================================================
 // nativeMic.ts — the Android app's microphone, which keeps Bluetooth on A2DP
 // =============================================================================
@@ -192,33 +194,34 @@ function loadPlugin(): Promise<KaraokeMicPlugin | null> {
   if (pluginLoadInFlight) return pluginLoadInFlight;
 
   updateNativeMicDiagnostics({ stage: 'loading Capacitor plugin', detail: 'Resolving the native KaraokeMic bridge.' });
-  const loading = (async (): Promise<KaraokeMicPlugin | null> => {
-    try {
-      const { registerPlugin, Capacitor } = await import('@capacitor/core');
-      if (!Capacitor.isNativePlatform()) {
-        updateNativeMicDiagnostics({
-          stage: 'not a native platform',
-          detail: 'Capacitor reports this page is not running in a native app.',
-          available: false,
-        });
-        return null;
-      }
-      // Registration is lazy; the shared availability probe below verifies
-      // that the installed APK actually implements the native methods.
-      plugin = registerPlugin<KaraokeMicPlugin>('KaraokeMic');
-      updateNativeMicDiagnostics({ stage: 'plugin registered', detail: 'KaraokeMic bridge registered; checking native implementation.' });
-      return plugin;
-    } catch (error) {
+  let loaded: KaraokeMicPlugin | null = null;
+  try {
+    // Capacitor is statically imported with the application bundle. Avoid a
+    // second asynchronous module/chunk load before the native bridge exists.
+    if (!Capacitor.isNativePlatform()) {
       updateNativeMicDiagnostics({
-        stage: 'plugin load failed',
-        detail: 'Could not load @capacitor/core.',
+        stage: 'not a native platform',
+        detail: 'Capacitor reports this page is not running in a native app.',
         available: false,
-        error: String(error),
       });
-      return null;
+      return Promise.resolve(null);
     }
-  })();
+    // Registration is lazy; the shared availability probe below verifies
+    // that the installed APK actually implements the native methods.
+    loaded = registerPlugin<KaraokeMicPlugin>('KaraokeMic');
+    plugin = loaded;
+    updateNativeMicDiagnostics({ stage: 'plugin registered', detail: 'KaraokeMic bridge registered; checking native implementation.' });
+  } catch (error) {
+    updateNativeMicDiagnostics({
+      stage: 'plugin load failed',
+      detail: 'Could not register the native KaraokeMic plugin.',
+      available: false,
+      error: String(error),
+    });
+    return Promise.resolve(null);
+  }
 
+  const loading = Promise.resolve(loaded);
   pluginLoadInFlight = loading;
   return loading.finally(() => {
     if (pluginLoadInFlight === loading) pluginLoadInFlight = null;
