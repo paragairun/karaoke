@@ -109,6 +109,7 @@ import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCa
 import { Capacitor } from "@capacitor/core";
 import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
+import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, type NativeAudioStatus } from "@/lib/nativeAudio";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -253,6 +254,7 @@ const Sing = () => {
   const { toast } = useToast();
   const { user, session } = useAuth();
   const { isDark } = useTheme();
+  const androidNativeAudio = isNativeAudioPlatform();
 
   const [track, setTrack] = useState<Track | null>(null);
   // rawLyrics: as loaded. lyrics: what is displayed and scored, i.e. rawLyrics
@@ -317,6 +319,7 @@ const Sing = () => {
   const vocalsPlaybackRequestRef = useRef(0);
   const autoPlayAttemptedForRef = useRef<string | null>(null);
   const timeSyncRafRef = useRef<number | null>(null);
+  const nativePositionRef = useRef(0);
   const separationStartedAtRef = useRef<number | null>(null);
   const separationTriggeredRef = useRef<string | null>(null);
   // Prevent the normal loader from racing the cache handoff on the first render.
@@ -781,6 +784,7 @@ const Sing = () => {
     // Ready Most Played tracks arrive with cached separated URLs and no
     // catalogue audioUrl. The instrumental URL is sufficient to create the
     // player; requiring audioUrl here leaves the Play button permanently disabled.
+    if (androidNativeAudio) return;
     if (!track || (!track.audioUrl && !separatedAudio?.instrumentalUrl)) return;
     let isMounted = true;
 
