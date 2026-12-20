@@ -179,6 +179,9 @@ export function subscribeNativeMicDiagnostics(
   return () => nativeMicDiagnosticListeners.delete(listener);
 }
 
+const NATIVE_MIC_STOP_STEP_TIMEOUT_MS = 2000;
+const NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS = 10000;
+
 function withNativeMicTimeout<T>(stage: string, operation: Promise<T>, timeoutMs = 8000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
@@ -319,7 +322,11 @@ export function startNativeMic(
   const startup = (async () => {
     // A new capture cannot begin until a previously requested shutdown has
     // completed. This keeps start/stop ordering under this module's control.
-    if (nativeStopInFlight) await nativeStopInFlight;
+    if (nativeStopInFlight) {
+      // A shutdown bridge call must never be able to hold a new capture
+      // startup forever. stopNativeMicInternal also bounds each native step.
+      await withNativeMicTimeout('pending shutdown before startup', nativeStopInFlight, NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS);
+    }
     return startNativeMicOnce(onFrame);
   })().catch(error => {
     updateNativeMicDiagnostics({ stage: 'startup failed', detail: 'Native microphone startup rejected.', error: String(error) });
@@ -393,7 +400,15 @@ async function startNativeMicOnce(
     return merged;
   } catch (e) {
     console.error('[nativeMic] startup failed:', e);
-    await stopNativeMicInternal();
+    // A rejected/timed-out AudioRecord.start() still needs best-effort cleanup,
+    // but listener removal and plugin stop are bridge calls too. Never await
+    // them without bounds or this catch can keep React's isStarting spinner
+    // alive forever after the original startup timeout.
+    try {
+      await withNativeMicTimeout('failed-start cleanup', stopNativeMicInternal(), 7000);
+    } catch (cleanupError) {
+      console.warn('[nativeMic] bounded cleanup after failed startup did not finish:', cleanupError);
+    }
     throw e;
   }
 }
@@ -424,12 +439,25 @@ async function stopNativeMicInternal(): Promise<void> {
   const existing = listener;
   listener = null;
   if (existing) {
-    try { await existing.remove(); } catch { /* already gone */ }
+    try {
+      await withNativeMicTimeout('frame listener removal', Promise.resolve().then(() => existing.remove()), NATIVE_MIC_STOP_STEP_TIMEOUT_MS);
+    } catch (error) {
+      console.warn('[nativeMic] frame listener removal did not finish:', error);
+    }
   }
 
   if (plugin) {
-    try { await plugin.stopLivePA(); } catch { /* PA not running, or older native implementation */ }
-    try { await plugin.stop(); } catch { /* not running, or no implementation */ }
+    // Each Capacitor bridge operation is independently bounded. A Promise.race
+    // timeout does not cancel the native call, so continue with the remaining
+    // cleanup steps and allow the caller to recover/retry.
+    try {
+      await withNativeMicTimeout('Live PA shutdown', Promise.resolve().then(() => plugin!.stopLivePA()), NATIVE_MIC_STOP_STEP_TIMEOUT_MS);
+    } catch { /* PA not running, unsupported, or bridge did not respond */ }
+    try {
+      await withNativeMicTimeout('AudioRecord shutdown', Promise.resolve().then(() => plugin!.stop()), NATIVE_MIC_STOP_STEP_TIMEOUT_MS);
+    } catch (error) {
+      console.warn('[nativeMic] AudioRecord shutdown did not finish:', error);
+    }
   }
 }
 
@@ -445,9 +473,21 @@ export function stopNativeMic(): Promise<void> {
   const pendingStop = nativeStopInFlight;
   const pendingStart = nativeStartInFlight;
   const stopping = (async () => {
-    if (pendingStop) await pendingStop;
+    if (pendingStop) {
+      try {
+        await withNativeMicTimeout('previous shutdown', pendingStop, NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS);
+      } catch (error) {
+        console.warn('[nativeMic] previous shutdown did not settle; continuing with forced cleanup:', error);
+      }
+    }
     if (pendingStart) {
-      try { await pendingStart; } catch { /* failed startup cleans itself up */ }
+      try {
+        await withNativeMicTimeout('in-flight startup before shutdown', pendingStart, NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS);
+      } catch (error) {
+        // Startup has its own bounded bridge calls. If it still has not
+        // settled, make a best-effort stop rather than preserving a deadlock.
+        console.warn('[nativeMic] startup did not settle before shutdown:', error);
+      }
     }
     await stopNativeMicInternal();
   })();
