@@ -132,7 +132,6 @@ let listener: { remove: () => Promise<void> } | null = null;
 // These module-level values are the sole authority for native capability and
 // lifecycle coordination. React components subscribe to the diagnostic
 // snapshot; they never keep their own competing availability result.
-let probed: NativeMicInfo | null | undefined;
 let probeInFlight: Promise<NativeMicInfo | null> | null = null;
 let nativeStartInFlight: Promise<NativeMicInfo | null> | null = null;
 let nativeStopInFlight: Promise<void> | null = null;
@@ -224,17 +223,16 @@ function loadPlugin(): Promise<KaraokeMicPlugin | null> {
 /**
  * Asks whether this build can capture natively.
  *
- * Returns null on the web, and on an APK predating the plugin. Cached: the
- * answer cannot change without the app restarting.
+ * Returns null on the web, and on an APK predating the plugin. The result is
+ * cached in the authoritative diagnostics snapshot and shared with callers.
  */
 export function probeNativeMic(): Promise<NativeMicInfo | null> {
-  if (probed !== undefined) return Promise.resolve(probed);
+  if (nativeMicDiagnostics.available !== null) return Promise.resolve(nativeMicDiagnostics.info);
   if (probeInFlight) return probeInFlight;
 
   const probing = (async (): Promise<NativeMicInfo | null> => {
     const p = await loadPlugin();
     if (!p) {
-      probed = null;
       if (nativeMicDiagnostics.stage !== 'plugin load failed') {
         updateNativeMicDiagnostics({
           stage: 'plugin unavailable',
@@ -250,14 +248,14 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
       updateNativeMicDiagnostics({ stage: 'checking availability', detail: 'Calling KaraokeMic.isAvailable().' });
       console.info('[nativeMic] stage: isAvailable');
       const info = await withNativeMicTimeout('availability check', p.isAvailable());
-      probed = info?.available ? info : null;
+      const availableInfo = info?.available ? info : null;
       updateNativeMicDiagnostics({
-        stage: probed ? 'plugin available' : 'plugin reports unavailable',
-        detail: probed
+        stage: availableInfo ? 'plugin available' : 'plugin reports unavailable',
+        detail: availableInfo
           ? `Permission=${info.hasPermission ?? 'unknown'}; usable input=${info.hasUsableMic ?? 'unknown'}; inputs=${info.inputs ?? 'not reported'}.`
           : 'KaraokeMic.isAvailable() returned available=false.',
-        info: probed,
-        available: !!probed,
+        info: availableInfo,
+        available: !!availableInfo,
         error: null,
       });
     } catch (e) {
@@ -269,11 +267,11 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
         error: String(e),
       });
       console.info('[nativeMic] Not available in this build:', e);
-      probed = null;
+      return null;
     }
 
-    if (probed) console.log('[nativeMic] Available:', probed);
-    return probed;
+    if (availableInfo) console.log('[nativeMic] Available:', availableInfo);
+    return availableInfo;
   })();
 
   probeInFlight = probing;
@@ -503,7 +501,6 @@ export function __resetNativeMicForTest(): void {
   plugin = null;
   pluginLoadInFlight = null;
   listener = null;
-  probed = undefined;
   probeInFlight = null;
   nativeStartInFlight = null;
   nativeStopInFlight = null;
