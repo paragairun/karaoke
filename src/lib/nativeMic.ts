@@ -330,6 +330,7 @@ export function startNativeMic(
       // startup forever. stopNativeMicInternal also bounds each native step.
       await withNativeMicTimeout('pending shutdown before startup', nativeStopInFlight, NATIVE_MIC_LIFECYCLE_WAIT_TIMEOUT_MS);
     }
+    assertNativeMicStartupCurrent(lifecycleGeneration);
     return startNativeMicOnce(onFrame, lifecycleGeneration);
   })().catch(error => {
     updateNativeMicDiagnostics({ stage: 'startup failed', detail: 'Native microphone startup rejected.', error: String(error) });
