@@ -948,9 +948,12 @@ const Sing = () => {
     const initialise = async () => {
       try {
         await loadNativeAudio(backing, separatedAudio?.vocalsUrl ?? null);
+        if (!alive) { await unloadNativeAudio(); return; }
         await setNativeAudioVolumes(1, getVocalsOutputVolume(vocalsVolume));
         await setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0);
+        if (!alive) { await unloadNativeAudio(); return; }
         listener = await addNativeAudioStateListener(apply);
+        if (!alive) { await listener.remove(); await unloadNativeAudio(); return; }
         const poll = async () => { try { apply(await getNativeAudioStatus()); } catch (e) { console.error("[sing/native] status error", e); } };
         await poll(); pollTimer = setInterval(() => { void poll(); }, 200);
       } catch (error) {
