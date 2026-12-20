@@ -19,8 +19,6 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-import java.util.Locale;
-
 /**
  * Native Android playback engine for KaraokeParty.
  *
