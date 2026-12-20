@@ -162,7 +162,6 @@ import {
 } from '@/lib/latencyCalibration';
 import {
   FrameWindow,
-  probeNativeMic,
   startNativeMic,
   stopNativeMic,
   type NativeMicInfo,
@@ -988,8 +987,9 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       // screen and plays nothing. The plugin's AudioRecord never asks for
       // that path, so playback stays on A2DP.
       //
-      // probeNativeMic returns null on the web and on an APK predating the
-      // plugin, and then this falls straight through to getUserMedia.
+      // On the website, or when native capture is optional, an unavailable
+      // plugin uses the browser microphone. Android native-player mode sets
+      // requireNativeMic and refuses that fallback below.
       nativeInfoRef.current = null;
       nativeFramesRef.current = 0;
       nativeLevelRef.current = 0;
@@ -1011,11 +1011,10 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             recordStage('mic_permission', 'ok', `native: ${info.source ?? 'unknown'} @ ${info.sampleRate} Hz`);
           }
         } catch (e) {
-          // The plugin is present but the mic would not open. Falling through
-          // to getUserMedia is better than no scoring at all, even though it
-          // costs the Bluetooth routing.
-          console.warn('[MIC] Native capture failed; falling back to getUserMedia:', e);
-          recordStage('mic_permission', 'warning', 'native capture failed, using the browser mic');
+          // A required native capture failure is surfaced below; the Android
+          // app must never silently switch back to WebView microphone capture.
+          console.warn('[MIC] Native capture failed:', e);
+          recordStage('mic_permission', 'warning', 'native capture failed');
         }
       }
 
