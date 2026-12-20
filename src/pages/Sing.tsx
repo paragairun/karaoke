@@ -2096,7 +2096,7 @@ const Sing = () => {
             variant="outline" size="icon" onClick={toggleMic} disabled={isMicStarting}
             className={`w-12 h-12 rounded-full ${isMicActive ? 'bg-primary text-primary-foreground border-primary' : ''}`}
           >
-            {isMicActive ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
+            {isMicStarting ? <Loader2 className="w-5 h-5 animate-spin" /> : isMicActive ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
           </Button>
           <Button
             size="lg" onClick={togglePlay}
