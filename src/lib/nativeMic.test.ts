@@ -296,9 +296,12 @@ describe('stopNativeMic', () => {
     fakePlugin.stop.mockImplementation(() => new Promise<void>(() => {}));
 
     const starting = startNativeMic(() => {});
+    // Attach the rejection assertion before advancing timers; the startup
+    // intentionally rejects as soon as bounded cleanup completes.
+    const startupRejection = expect(starting).rejects.toThrow('mic busy');
     await vi.runAllTimersAsync();
 
-    await expect(starting).rejects.toThrow('mic busy');
+    await startupRejection;
   });
 
   it('bounds a native shutdown bridge call that never responds', async () => {
