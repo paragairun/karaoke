@@ -401,7 +401,7 @@ const Sing = () => {
         variant: 'destructive',
       });
     }
-  }, [toast]);
+  }, [androidNativeAudio, toast]);
 
   // Once the TV accepts the Cast session, stop phone playback to avoid hearing
   // the same backing track from both the phone and TV.
@@ -411,8 +411,11 @@ const Sing = () => {
     let alive = true;
     addCastSessionListener(() => {
       if (!alive) return;
-      audioRef.current?.pause();
-      vocalsAudioRef.current?.pause();
+      if (androidNativeAudio) void pauseNativeAudio().catch(() => {});
+      else {
+        audioRef.current?.pause();
+        vocalsAudioRef.current?.pause();
+      }
       toast({ title: 'Playing on TV', description: 'Lyrics and scoring remain on your phone.' });
     }).then(handle => {
       if (alive) sessionHandle = handle;
@@ -564,22 +567,24 @@ const Sing = () => {
           navigator.mediaSession.setPositionState({
             duration,
             playbackRate: 1,
-            position: Math.min(audioRef.current?.currentTime ?? 0, duration),
+            position: Math.min(androidNativeAudio ? currentTime : (audioRef.current?.currentTime ?? currentTime), duration),
           });
         } catch { /* setPositionState not supported on all browsers */ }
       }
 
       // Register play/pause handlers so Android lock screen controls work
       navigator.mediaSession.setActionHandler('play', () => {
-        audioRef.current?.play().catch(() => {});
+        if (androidNativeAudio) void playNativeAudio().catch(() => {});
+        else audioRef.current?.play().catch(() => {});
       });
       navigator.mediaSession.setActionHandler('pause', () => {
-        audioRef.current?.pause();
+        if (androidNativeAudio) void pauseNativeAudio().catch(() => {});
+        else audioRef.current?.pause();
       });
     } catch (e) {
       console.warn('[audio] MediaSession sync failed:', e);
     }
-  }, [track, isPlaying, duration]); // intentionally excludes currentTime
+  }, [androidNativeAudio, track, isPlaying, duration, currentTime]); // media-session position follows native master clock
 
   // ── Load track + lyrics from sessionStorage ─────────────────────────────────
   useEffect(() => {
