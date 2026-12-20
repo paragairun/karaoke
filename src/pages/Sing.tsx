@@ -108,7 +108,7 @@ import { holdAutoReload } from "@/lib/appVersion";
 import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
-import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
+import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume, getNativeMicDiagnostics, subscribeNativeMicDiagnostics, type NativeMicDiagnostics } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
 import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, addNativeAudioErrorListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
 
@@ -551,7 +551,16 @@ const Sing = () => {
     };
   }, [androidNativeAudio, stopAnalysis]);
 
-  const showAudioDebug = new URLSearchParams(window.location.search).get('debugAudio') === '1';
+  // Temporarily expose the diagnostics panel in the Android app, where the
+  // native microphone path is mandatory. This is observational only: it does
+  // not change capture selection or startup behaviour.
+  const showAudioDebug = new URLSearchParams(window.location.search).get('debugAudio') === '1'
+    || (androidNativeAudio && livePAOptIn);
+  const [nativeMicDiagnostics, setNativeMicDiagnostics] = useState<NativeMicDiagnostics>(getNativeMicDiagnostics);
+  useEffect(() => {
+    if (!showAudioDebug) return;
+    return subscribeNativeMicDiagnostics(setNativeMicDiagnostics);
+  }, [showAudioDebug]);
 
   // Routing facts for the debug panel. Polled rather than computed once: the
   // mic can be re-opened mid-session and device labels only appear after
@@ -1735,6 +1744,7 @@ const Sing = () => {
           // Only present when ?nativeMic=1 produced a native capture, so an
           // absent block means the browser mic is in use.
           nativeMic: metrics.nativeMic,
+          nativeStartup: nativeMicDiagnostics,
         }} />
       )}
 
