@@ -493,12 +493,10 @@ const Sing = () => {
     // runs inside vocal sections (see isInVocalSection). All scoring lives in
     // the hook's SessionScorer; this page only displays and submits it.
     scoringEnabled: scoringWindowOpen,
-    // Opt-in for now, via ?nativeMic=1. Captures through the Android app's
-    // own AudioRecord instead of getUserMedia, which is what lets a Bluetooth
-    // speaker or a car head unit keep the music — Chrome's capture forces the
-    // hands-free call profile and a car then plays nothing at all. Ignored on
-    // the web and on an APK without the plugin, so the default path is
-    // untouched until this has been confirmed on a real car.
+    // Android native-player mode always uses the app's AudioRecord path;
+    // it is required there and never silently falls back to WebView capture.
+    // The optional URL flag remains available for explicit native testing on
+    // other platforms. The web experience continues to use getUserMedia.
     preferNativeMic: useNativeMic,
     requireNativeMic: androidNativeAudio,
     // Only when explicitly asked for — see useLatencyCalibration above.
