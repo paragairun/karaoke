@@ -988,6 +988,7 @@ const Sing = () => {
   // the element alive even before the blob arrives; the blob URL dep recreates
   // it once the fetch completes so we switch to the local copy.
   useEffect(() => {
+    if (androidNativeAudio) return;
     const src = vocalsBlobUrl ?? separatedAudio?.vocalsUrl ?? null;
     if (!src) {
       if (vocalsAudioRef.current) { vocalsAudioRef.current.pause(); vocalsAudioRef.current.src = ''; vocalsAudioRef.current = null; }
@@ -1010,6 +1011,7 @@ const Sing = () => {
   // Sync vocals playback with main player. A request token prevents a stale
   // pending play() from pausing the guide after the user has already resumed.
   useEffect(() => {
+    if (androidNativeAudio) return;
     const audio = vocalsAudioRef.current;
     if (!audio || !separatedAudio?.vocalsUrl) return;
     const request = ++vocalsPlaybackRequestRef.current;
@@ -1051,6 +1053,7 @@ const Sing = () => {
   // Android WebView when a sibling element on the same URL has gone through
   // createMediaElementSource; see useVocalsComparison changelog point 5).
   useEffect(() => {
+    if (androidNativeAudio) return;
     if (!vocalsAudioRef.current) return;
     vocalsAudioRef.current.volume = vocalsShouldBeSilent ? 0 : getVocalsOutputVolume(vocalsVolume);
   }, [vocalsShouldBeSilent, vocalsVolume]);
@@ -1149,19 +1152,34 @@ const Sing = () => {
 
   // ── Seek ────────────────────────────────────────────────────────────────────
   const handleSeek = useCallback((t: number) => {
+    if (androidNativeAudio) {
+      nativePositionRef.current = t;
+      void seekNativeAudio(t).catch(error => console.error("[sing/native] seek failed", error));
+    }
     if (audioRef.current) audioRef.current.currentTime = t;
     if (vocalsAudioRef.current) vocalsAudioRef.current.currentTime = t;
     setCurrentTime(t);
-  }, []);
+  }, [androidNativeAudio]);
 
   // ── Play/Pause ──────────────────────────────────────────────────────────────
   const togglePlay = useCallback(async () => {
     const audio = audioRef.current;
-    if (!audio || !isPlayerReady) return;
+    if ((!audio && !androidNativeAudio) || !isPlayerReady) return;
 
     if (isPlaying) {
-      audio.pause();
-      const elapsed = audio.currentTime - lastCheckpointAtSecondsRef.current;
+      if (androidNativeAudio) {
+        const status = await getNativeAudioStatus();
+        await pauseNativeAudio();
+        const elapsed = status.positionMs / 1000 - lastCheckpointAtSecondsRef.current;
+        if (elapsed >= 30) {
+          lastCheckpointAtSecondsRef.current = status.positionMs / 1000;
+          setShowPauseCheckpoint(true);
+        }
+        setIsPlaying(false);
+        return;
+      }
+      audio!.pause();
+      const elapsed = audio!.currentTime - lastCheckpointAtSecondsRef.current;
       if (elapsed >= 30) {
         lastCheckpointAtSecondsRef.current = audio.currentTime;
         setShowPauseCheckpoint(true);
@@ -1175,12 +1193,23 @@ const Sing = () => {
     // Playback is independent of microphone permission and analysis.
     // Start the song first; microphone capture runs as a separate, non-blocking
     // task and can fail without preventing the backing track from playing.
+    if (androidNativeAudio) {
+      try {
+        await playNativeAudio();
+        setIsPlaying(true);
+        if (!isMicActive) void startAnalysis();
+      } catch (error) {
+        toast({ title: "Playback failed", description: error instanceof Error ? error.message : "Unable to start native playback.", variant: "destructive" });
+      }
+      return;
+    }
+
     try {
       const ctx = (audio as any)._audioCtx;
       if (ctx?.state === 'suspended') await ctx.resume();
     } catch { /* non-fatal */ }
 
-    const playback = audio.play();
+    const playback = audio!.play();
     if (!isMicActive) void startAnalysis();
 
     try {
@@ -1219,7 +1248,7 @@ const Sing = () => {
       return;
     }
 
-  }, [isPlaying, isPlayerReady, isMicActive, startAnalysis, toast]);
+  }, [androidNativeAudio, isPlaying, isPlayerReady, isMicActive, startAnalysis, toast]);
 
   // Space toggles the same player control as the on-screen Play/Pause button.
   // Leave native keyboard behaviour intact when focus is inside an interactive
@@ -1309,9 +1338,13 @@ const Sing = () => {
     setGuestName('');
     separationStartedAtRef.current = null;
     setSeparationStartedAt(null);
+    if (androidNativeAudio) {
+      nativePositionRef.current = 0;
+      void seekNativeAudio(0).catch(error => console.warn("[sing/native] restart seek failed", error));
+    }
     if (audioRef.current) audioRef.current.currentTime = 0;
     if (vocalsAudioRef.current) vocalsAudioRef.current.currentTime = 0;
-  }, [resetAccumulators]);
+  }, [androidNativeAudio, resetAccumulators]);
 
   // ── Score submission ────────────────────────────────────────────────────────
   const submitScoreToLeaderboard = useCallback(async () => {
@@ -1408,22 +1441,28 @@ const Sing = () => {
   const handleBackAttempt = useCallback((confirmLeave: () => void) => {
     if (isMidPerformance()) {
       wasPlayingBeforeExitPromptRef.current = isPlaying;
-      if (isPlaying && audioRef.current) audioRef.current.pause();
+      if (isPlaying) {
+        if (androidNativeAudio) void pauseNativeAudio().catch(() => {});
+        else audioRef.current?.pause();
+      }
       pendingConfirmLeaveRef.current = confirmLeave;
       setShowExitConfirm(true);
     } else {
       confirmLeave();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, showResults, currentTime]);
+  }, [androidNativeAudio, isPlaying, showResults, currentTime]);
 
   useBackGuard(handleBackAttempt);
   useBeforeUnloadGuard(isMidPerformance);
 
   const handleKeepSinging = useCallback(() => {
     setShowExitConfirm(false);
-    if (wasPlayingBeforeExitPromptRef.current && audioRef.current) audioRef.current.play().catch(() => {});
-  }, []);
+    if (wasPlayingBeforeExitPromptRef.current) {
+      if (androidNativeAudio) void playNativeAudio().catch(() => {});
+      else audioRef.current?.play().catch(() => {});
+    }
+  }, [androidNativeAudio]);
 
   // ── Leaving the page ────────────────────────────────────────────────────────
   // A party song is marked 'singing' the moment the host hits Play, and only
