@@ -60,10 +60,11 @@ public class MainActivity extends BridgeActivity {
         // AudioRecord with the UNPROCESSED source instead, which never asks
         // for that path, so media playback stays on A2DP while recording.
         //
-        // The web bundle is loaded live from karaokeparty.in and is often
-        // newer than this APK, so the JavaScript treats the plugin as
-        // optional and falls back to getUserMedia when an older build has no
-        // implementation. See src/lib/nativeMic.ts.
+        // The web bundle is loaded live from karaokeparty.in and can be newer
+        // than this APK. Android native-player mode requires this plugin and
+        // reports an unavailable/mismatched native implementation instead of
+        // silently falling back to WebView microphone capture. See
+        // src/lib/nativeMic.ts.
         registerPlugin(KaraokeMicPlugin.class);
         registerPlugin(KaraokeAudioPlugin.class);
 

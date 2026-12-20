@@ -21,7 +21,7 @@ type Debug = {
   outputDelayMs?: number;
   routing?: AudioRoutingInfo | null;
   /**
-   * What the native capture is doing, when ?nativeMic=1 is on. This is how the
+   * What the native capture is doing on native-player sessions. This is how the
    * Bluetooth question gets answered from a phone in a car: `source` says
    * which AudioRecord source opened, and `frames` climbing says audio is
    * genuinely arriving rather than the plugin merely having started.
@@ -61,6 +61,7 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
     debug.nativeStartup ? [
       `--- native startup ---`,
       `stage          ${debug.nativeStartup.stage}`,
+      `available      ${debug.nativeStartup.available ?? "-"}`,
       `detail         ${debug.nativeStartup.detail}`,
       `frames         ${debug.nativeStartup.frames}`,
       `lastFrameLevel ${fmt(debug.nativeStartup.lastFrameLevel ?? undefined)}`,
@@ -146,6 +147,7 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
                 <span className="text-muted-foreground shrink-0">stage</span>
                 <span className="text-right break-words font-medium">{debug.nativeStartup.stage}</span>
               </div>
+              <div className="flex justify-between"><span className="text-muted-foreground">plugin available</span><span>{String(debug.nativeStartup.available ?? "-")}</span></div>
               <p className="text-muted-foreground break-words">{debug.nativeStartup.detail}</p>
               <div className="flex justify-between"><span className="text-muted-foreground">PCM frames</span><span>{debug.nativeStartup.frames}</span></div>
               <div className="flex justify-between"><span className="text-muted-foreground">last native RMS</span><span>{fmt(debug.nativeStartup.lastFrameLevel ?? undefined)}</span></div>
@@ -155,7 +157,7 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
               {debug.nativeStartup.error && <p className="text-destructive break-words">{debug.nativeStartup.error}</p>}
             </div>
           )}
-          {/* Native capture — the Android plugin, when ?nativeMic=1 is on.
+          {/* Native capture — the Android plugin on native-player sessions.
               `source` naming "unprocessed" means Android was never asked for
               the voice path, which is the whole reason a car head unit can
               stay on its media player. `frames` climbing is the proof audio

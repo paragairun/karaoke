@@ -24,13 +24,14 @@
 // Float32Array the existing scorer already works on, so there is still exactly
 // one pitch detector and one scoring model in the project.
 //
-// THE APK IS OLDER THAN THIS FILE
-// -------------------------------
-// capacitor.config.ts points server.url at the live site, so this JavaScript
-// updates independently of the APK and is usually NEWER than the native code
-// it talks to. Every call here therefore treats "the plugin is not in this
-// build" as an ordinary outcome: probeNativeMic returns null, the caller uses
-// getUserMedia, and nothing breaks. Same contract as lib/native.ts.
+// WEB / APK COMPATIBILITY
+// -----------------------
+// capacitor.config.ts points server.url at the live site, so JavaScript can
+// be newer than the native code in an installed APK. This module reports
+// native capability once and shares that result with every caller. Optional
+// callers may choose a browser path when the plugin is absent; Android's
+// required-native mode must reject that outcome rather than silently falling
+// back to WebView capture.
 // =============================================================================
 
 /**
@@ -125,10 +126,15 @@ interface KaraokeMicPlugin {
 }
 
 let plugin: KaraokeMicPlugin | null = null;
+let pluginLoadInFlight: Promise<KaraokeMicPlugin | null> | null = null;
 let listener: { remove: () => Promise<void> } | null = null;
-let probed: NativeMicInfo | null | undefined;
 
+// These module-level values are the sole authority for native capability and
+// lifecycle coordination. React components subscribe to the diagnostic
+// snapshot; they never keep their own competing availability result.
+let probeInFlight: Promise<NativeMicInfo | null> | null = null;
 let nativeStartInFlight: Promise<NativeMicInfo | null> | null = null;
+let nativeStopInFlight: Promise<void> | null = null;
 
 export interface NativeMicDiagnostics {
   stage: string;
@@ -138,13 +144,14 @@ export interface NativeMicDiagnostics {
   lastFrameLevel: number | null;
   lastFrameAt: number | null;
   info: NativeMicInfo | null;
+  available: boolean | null;
   error: string | null;
 }
 
 let nativeMicDiagnostics: NativeMicDiagnostics = {
   stage: 'idle', detail: 'Microphone has not been started in this page session.',
   updatedAt: Date.now(), frames: 0, lastFrameLevel: null, lastFrameAt: null,
-  info: null, error: null,
+  info: null, available: null, error: null,
 };
 const nativeMicDiagnosticListeners = new Set<(value: NativeMicDiagnostics) => void>();
 
@@ -175,77 +182,112 @@ function withNativeMicTimeout<T>(stage: string, operation: Promise<T>, timeoutMs
   ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
 }
 
-async function loadPlugin(): Promise<KaraokeMicPlugin | null> {
-  if (plugin) return plugin;
+function loadPlugin(): Promise<KaraokeMicPlugin | null> {
+  if (plugin) return Promise.resolve(plugin);
+  if (pluginLoadInFlight) return pluginLoadInFlight;
+
   updateNativeMicDiagnostics({ stage: 'loading Capacitor plugin', detail: 'Resolving the native KaraokeMic bridge.' });
-  try {
-    const { registerPlugin, Capacitor } = await import('@capacitor/core');
-    if (!Capacitor.isNativePlatform()) {
-      updateNativeMicDiagnostics({ stage: 'not a native platform', detail: 'Capacitor reports this page is not running in a native app.' });
+  const loading = (async (): Promise<KaraokeMicPlugin | null> => {
+    try {
+      const { registerPlugin, Capacitor } = await import('@capacitor/core');
+      if (!Capacitor.isNativePlatform()) {
+        updateNativeMicDiagnostics({
+          stage: 'not a native platform',
+          detail: 'Capacitor reports this page is not running in a native app.',
+          available: false,
+        });
+        return null;
+      }
+      // Registration is lazy; the shared availability probe below verifies
+      // that the installed APK actually implements the native methods.
+      plugin = registerPlugin<KaraokeMicPlugin>('KaraokeMic');
+      updateNativeMicDiagnostics({ stage: 'plugin registered', detail: 'KaraokeMic bridge registered; checking native implementation.' });
+      return plugin;
+    } catch (error) {
+      updateNativeMicDiagnostics({
+        stage: 'plugin load failed',
+        detail: 'Could not load @capacitor/core.',
+        available: false,
+        error: String(error),
+      });
       return null;
     }
-    // registerPlugin resolves lazily, so this succeeds even on a build with no
-    // native implementation; isAvailable() below is what actually finds out.
-    plugin = registerPlugin<KaraokeMicPlugin>('KaraokeMic');
-    updateNativeMicDiagnostics({ stage: 'plugin registered', detail: 'KaraokeMic bridge registered; checking native implementation.' });
-    return plugin;
-  } catch (error) {
-    updateNativeMicDiagnostics({ stage: 'plugin load failed', detail: 'Could not load @capacitor/core.', error: String(error) });
-    return null;
-  }
+  })();
+
+  pluginLoadInFlight = loading;
+  return loading.finally(() => {
+    if (pluginLoadInFlight === loading) pluginLoadInFlight = null;
+  });
 }
 
 /**
  * Asks whether this build can capture natively.
  *
- * Returns null on the web, and on an APK predating the plugin. Cached: the
- * answer cannot change without the app restarting.
+ * Returns null on the web, and on an APK predating the plugin. The result is
+ * cached in the authoritative diagnostics snapshot and shared with callers.
  */
-export async function probeNativeMic(): Promise<NativeMicInfo | null> {
-  if (probed !== undefined) return probed;
+export function probeNativeMic(): Promise<NativeMicInfo | null> {
+  if (nativeMicDiagnostics.available !== null) return Promise.resolve(nativeMicDiagnostics.info);
+  if (probeInFlight) return probeInFlight;
 
-  const p = await loadPlugin();
-  if (!p) {
-    probed = null;
-    if (nativeMicDiagnostics.stage !== 'plugin load failed') {
-      updateNativeMicDiagnostics({ stage: 'plugin unavailable', detail: 'No native KaraokeMic plugin was registered.' });
+  const probing = (async (): Promise<NativeMicInfo | null> => {
+    let availableInfo: NativeMicInfo | null = null;
+    const p = await loadPlugin();
+    if (!p) {
+      if (nativeMicDiagnostics.stage !== 'plugin load failed') {
+        updateNativeMicDiagnostics({
+          stage: 'plugin unavailable',
+          detail: 'No native KaraokeMic plugin was registered.',
+          available: false,
+          info: null,
+        });
+      }
+      return null;
     }
-    return null;
-  }
 
-  try {
-    updateNativeMicDiagnostics({ stage: 'checking availability', detail: 'Calling KaraokeMic.isAvailable().' });
-    console.info('[nativeMic] stage: isAvailable');
-    const info = await withNativeMicTimeout('availability check', p.isAvailable());
-    probed = info?.available ? info : null;
-    updateNativeMicDiagnostics({
-      stage: probed ? 'plugin available' : 'plugin reports unavailable',
-      detail: probed
-        ? `Permission=${info.hasPermission ?? 'unknown'}; usable input=${info.hasUsableMic ?? 'unknown'}; inputs=${info.inputs ?? 'not reported'}.`
-        : 'KaraokeMic.isAvailable() returned available=false.',
-      info: probed,
-      error: null,
-    });
-  } catch (e) {
-    updateNativeMicDiagnostics({ stage: 'availability check failed', detail: 'KaraokeMic.isAvailable() rejected.', error: String(e) });
-    // An APK older than the plugin lands here: the method does not exist.
-    // Expected, not a failure.
-    console.info('[nativeMic] Not available in this build:', e);
-    probed = null;
-  }
+    try {
+      updateNativeMicDiagnostics({ stage: 'checking availability', detail: 'Calling KaraokeMic.isAvailable().' });
+      console.info('[nativeMic] stage: isAvailable');
+      const info = await withNativeMicTimeout('availability check', p.isAvailable());
+      availableInfo = info?.available ? info : null;
+      updateNativeMicDiagnostics({
+        stage: availableInfo ? 'plugin available' : 'plugin reports unavailable',
+        detail: availableInfo
+          ? `Permission=${info.hasPermission ?? 'unknown'}; usable input=${info.hasUsableMic ?? 'unknown'}; inputs=${info.inputs ?? 'not reported'}.`
+          : 'KaraokeMic.isAvailable() returned available=false.',
+        info: availableInfo,
+        available: !!availableInfo,
+        error: null,
+      });
+    } catch (e) {
+      updateNativeMicDiagnostics({
+        stage: 'availability check failed',
+        detail: 'KaraokeMic.isAvailable() rejected.',
+        available: false,
+        info: null,
+        error: String(e),
+      });
+      console.info('[nativeMic] Not available in this build:', e);
+      return null;
+    }
 
-  if (probed) {
-    console.log('[nativeMic] Available:', probed);
-  }
-  return probed;
+    if (availableInfo) console.log('[nativeMic] Available:', availableInfo);
+    return availableInfo;
+  })();
+
+  probeInFlight = probing;
+  return probing.finally(() => {
+    if (probeInFlight === probing) probeInFlight = null;
+  });
 }
 
 /**
  * Starts native capture and calls `onFrame` about 31 times a second.
  *
- * Returns null if native capture is not available, in which case the caller
- * should open getUserMedia as before. Throws only if the plugin is present and
- * the microphone genuinely could not be opened — a case worth surfacing.
+ * Returns null if native capture is not available. Optional callers may
+ * choose a browser capture path; Android's required-native mode must surface
+ * that outcome as an error instead of falling back. Throws when a registered
+ * native plugin cannot open the microphone.
  */
 export function startNativeMic(
   onFrame: (frame: NativeMicFrame) => void,
@@ -256,7 +298,12 @@ export function startNativeMic(
   }
 
   updateNativeMicDiagnostics({ stage: 'starting', detail: 'Native microphone startup requested.', frames: 0, lastFrameLevel: null, lastFrameAt: null, error: null });
-  const startup = startNativeMicOnce(onFrame).catch(error => {
+  const startup = (async () => {
+    // A new capture cannot begin until a previously requested shutdown has
+    // completed. This keeps start/stop ordering under this module's control.
+    if (nativeStopInFlight) await nativeStopInFlight;
+    return startNativeMicOnce(onFrame);
+  })().catch(error => {
     updateNativeMicDiagnostics({ stage: 'startup failed', detail: 'Native microphone startup rejected.', error: String(error) });
     throw error;
   });
@@ -282,7 +329,7 @@ async function startNativeMicOnce(
 
   updateNativeMicDiagnostics({ stage: 'stopping previous capture', detail: 'Waiting for any previous native capture to stop.', info });
   console.info('[nativeMic] stage: stop previous capture');
-  await withNativeMicTimeout('stop previous capture', stopNativeMic());
+  await withNativeMicTimeout('stop previous capture', stopNativeMicInternal());
   updateNativeMicDiagnostics({ stage: 'previous capture stopped', detail: 'Previous capture stop completed.', info });
 
   updateNativeMicDiagnostics({ stage: 'registering frame listener', detail: 'Registering the native PCM frame event listener.', info });
@@ -328,7 +375,7 @@ async function startNativeMicOnce(
     return merged;
   } catch (e) {
     console.error('[nativeMic] startup failed:', e);
-    await stopNativeMic();
+    await stopNativeMicInternal();
     throw e;
   }
 }
@@ -355,7 +402,7 @@ export async function setNativeLivePAVolume(volume: number): Promise<void> {
 }
 
 /** Stops capture and detaches the listener. Safe to call when not running. */
-export async function stopNativeMic(): Promise<void> {
+async function stopNativeMicInternal(): Promise<void> {
   const existing = listener;
   listener = null;
   if (existing) {
@@ -366,6 +413,31 @@ export async function stopNativeMic(): Promise<void> {
     try { await plugin.stopLivePA(); } catch { /* PA not running, or older native implementation */ }
     try { await plugin.stop(); } catch { /* not running, or no implementation */ }
   }
+}
+
+/**
+ * Stops the authoritative native capture session. If startup is in progress,
+ * wait for that operation to settle first, then stop what it opened. This
+ * prevents a late start() response from leaving capture running after a
+ * component has requested shutdown.
+ */
+export function stopNativeMic(): Promise<void> {
+  if (nativeStopInFlight && !nativeStartInFlight) return nativeStopInFlight;
+
+  const pendingStop = nativeStopInFlight;
+  const pendingStart = nativeStartInFlight;
+  const stopping = (async () => {
+    if (pendingStop) await pendingStop;
+    if (pendingStart) {
+      try { await pendingStart; } catch { /* failed startup cleans itself up */ }
+    }
+    await stopNativeMicInternal();
+  })();
+
+  nativeStopInFlight = stopping;
+  return stopping.finally(() => {
+    if (nativeStopInFlight === stopping) nativeStopInFlight = null;
+  });
 }
 
 // ─── Frame window ────────────────────────────────────────────────────────────
@@ -432,6 +504,14 @@ export class FrameWindow {
 /** Test seam: forgets the cached capability probe. */
 export function __resetNativeMicForTest(): void {
   plugin = null;
+  pluginLoadInFlight = null;
   listener = null;
-  probed = undefined;
+  probeInFlight = null;
+  nativeStartInFlight = null;
+  nativeStopInFlight = null;
+  nativeMicDiagnostics = {
+    stage: 'idle', detail: 'Microphone has not been started in this page session.',
+    updatedAt: Date.now(), frames: 0, lastFrameLevel: null, lastFrameAt: null,
+    info: null, available: null, error: null,
+  };
 }

@@ -85,16 +85,21 @@ const frameHandlers: Array<(e: { pcm: string; rms: number; seq: number; sampleRa
 let fakePlugin: Record<string, ReturnType<typeof vi.fn>>;
 let isNative = true;
 let removeSpy: ReturnType<typeof vi.fn>;
+let registerPluginCalls = 0;
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => isNative },
-  registerPlugin: () => fakePlugin,
+  registerPlugin: () => {
+    registerPluginCalls++;
+    return fakePlugin;
+  },
 }));
 
 beforeEach(() => {
   __resetNativeMicForTest();
   frameHandlers.length = 0;
   isNative = true;
+  registerPluginCalls = 0;
   removeSpy = vi.fn().mockResolvedValue(undefined);
   fakePlugin = {
     isAvailable: vi.fn().mockResolvedValue({ available: true, sampleRate: 16000, hopSamples: 512, unprocessedSupported: true }),
@@ -123,9 +128,9 @@ describe('probeNativeMic', () => {
   });
 
   it('returns null on an APK older than the plugin', async () => {
-    // server.url means this JavaScript ships independently of the APK and is
-    // usually newer than it. A build without the native implementation must
-    // degrade to the web path, not throw on the way into a song.
+    // server.url means this JavaScript ships independently of the APK and can
+    // be newer than it. The probe reports the missing native implementation;
+    // the caller decides whether browser capture is permitted for its mode.
     fakePlugin.isAvailable.mockRejectedValue(new Error('not implemented'));
     expect(await probeNativeMic()).toBeNull();
   });
@@ -135,10 +140,29 @@ describe('probeNativeMic', () => {
     expect(await probeNativeMic()).toBeNull();
   });
 
-  it('asks only once', async () => {
+  it('asks only once after the first probe has completed', async () => {
     await probeNativeMic();
     await probeNativeMic();
     expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares a single in-flight plugin load and availability probe', async () => {
+    let resolveAvailability!: (value: { available: boolean; sampleRate: number; hopSamples: number }) => void;
+    fakePlugin.isAvailable.mockReturnValue(new Promise(resolve => {
+      resolveAvailability = resolve;
+    }));
+
+    const first = probeNativeMic();
+    const second = probeNativeMic();
+    await vi.waitFor(() => {
+      expect(registerPluginCalls).toBe(1);
+      expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
+    });
+
+    const available = { available: true, sampleRate: 16000, hopSamples: 512 };
+    resolveAvailability(available);
+    await expect(Promise.all([first, second])).resolves.toEqual([available, available]);
+    expect(registerPluginCalls).toBe(1);
   });
 });
 
@@ -198,6 +222,46 @@ describe('startNativeMic', () => {
 describe('stopNativeMic', () => {
   it('is safe when nothing is running', async () => {
     await expect(stopNativeMic()).resolves.toBeUndefined();
+  });
+
+  it('waits for an in-flight native start, then stops the session it opened', async () => {
+    let resolveStart!: (value: { source: string; sampleRate: number; hopSamples: number }) => void;
+    fakePlugin.start.mockReturnValue(new Promise(resolve => {
+      resolveStart = resolve;
+    }));
+
+    const starting = startNativeMic(() => {});
+    await vi.waitFor(() => expect(fakePlugin.start).toHaveBeenCalledTimes(1));
+    const stopCallsBefore = fakePlugin.stop.mock.calls.length;
+    const stopping = stopNativeMic();
+
+    // The public stop must not race the still-pending native start().
+    expect(fakePlugin.stop).toHaveBeenCalledTimes(stopCallsBefore);
+    resolveStart({ source: 'unprocessed', sampleRate: 16000, hopSamples: 512 });
+
+    await Promise.all([starting, stopping]);
+    expect(fakePlugin.stop).toHaveBeenCalledTimes(stopCallsBefore + 1);
+  });
+
+  it('honours a second stop when a new start was queued behind the first stop', async () => {
+    await probeNativeMic();
+
+    let resolveFirstStop!: () => void;
+    fakePlugin.stop.mockImplementationOnce(() => new Promise<void>(resolve => {
+      resolveFirstStop = () => resolve();
+    }));
+
+    const firstStop = stopNativeMic();
+    await vi.waitFor(() => expect(fakePlugin.stop).toHaveBeenCalledTimes(1));
+
+    const queuedStart = startNativeMic(() => {});
+    const secondStop = stopNativeMic();
+    resolveFirstStop();
+
+    await Promise.all([firstStop, queuedStart, secondStop]);
+    expect(fakePlugin.start).toHaveBeenCalledTimes(1);
+    // Initial stop, startNativeMic's pre-capture cleanup, and the second stop.
+    expect(fakePlugin.stop).toHaveBeenCalledTimes(3);
   });
 
   it('survives a plugin that throws on stop', async () => {
