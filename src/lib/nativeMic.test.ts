@@ -105,8 +105,8 @@ beforeEach(() => {
     isAvailable: vi.fn().mockResolvedValue({ available: true, sampleRate: 16000, hopSamples: 512, unprocessedSupported: true }),
     start: vi.fn().mockResolvedValue({ source: 'unprocessed', captureRate: 16000, sampleRate: 16000, hopSamples: 512 }),
     stop: vi.fn().mockResolvedValue(undefined),
-    addListener: vi.fn(async (_event: string, handler: never) => {
-      frameHandlers.push(handler as never);
+    addListener: vi.fn(async (event: string, handler: never) => {
+      if (event === 'frame') frameHandlers.push(handler as never);
       return { remove: removeSpy };
     }),
   };
@@ -138,6 +138,13 @@ describe('probeNativeMic', () => {
   it('returns null when the plugin says it is unavailable', async () => {
     fakePlugin.isAvailable.mockResolvedValue({ available: false });
     expect(await probeNativeMic()).toBeNull();
+  });
+
+  it('registers and removes the native probe trace listener', async () => {
+    const info = await probeNativeMic();
+    expect(info).toMatchObject({ sampleRate: 16000 });
+    expect(fakePlugin.addListener).toHaveBeenCalledWith('probeTrace', expect.any(Function));
+    expect(removeSpy).toHaveBeenCalledTimes(1);
   });
 
   it('asks only once after the first probe has completed', async () => {

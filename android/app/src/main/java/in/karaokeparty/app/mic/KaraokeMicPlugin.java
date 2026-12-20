@@ -9,6 +9,7 @@ import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.util.Log;
+import android.os.SystemClock;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -118,15 +119,36 @@ public class KaraokeMicPlugin extends Plugin {
      */
     @PluginMethod
     public void isAvailable(PluginCall call) {
-        final JSObject result = new JSObject();
-        result.put("available", true);
-        result.put("sampleRate", MicFrames.TARGET_SAMPLE_RATE);
-        result.put("hopSamples", HOP_SAMPLES);
-        result.put("unprocessedSupported", unprocessedSupported());
-        result.put("hasPermission", getPermissionState(MIC_ALIAS).toString());
-        result.put("hasUsableMic", hasUsableMic());
-        result.put("inputs", describeInputs());
-        call.resolve(result);
+        final long startedAt = SystemClock.elapsedRealtime();
+        Log.i(TAG, "isAvailable entered");
+        notifyProbeTrace("entered", startedAt, "Java KaraokeMic.isAvailable() entered.");
+        try {
+            final JSObject result = new JSObject();
+            result.put("available", true);
+            result.put("sampleRate", MicFrames.TARGET_SAMPLE_RATE);
+            result.put("hopSamples", HOP_SAMPLES);
+            result.put("unprocessedSupported", unprocessedSupported());
+            result.put("hasPermission", getPermissionState(MIC_ALIAS).toString());
+            result.put("hasUsableMic", hasUsableMic());
+            result.put("inputs", describeInputs());
+            final long elapsed = SystemClock.elapsedRealtime() - startedAt;
+            Log.i(TAG, "isAvailable completed in " + elapsed + "ms");
+            notifyProbeTrace("completed", startedAt, "Native capability checks completed in " + elapsed + "ms.");
+            call.resolve(result);
+        } catch (Exception error) {
+            final long elapsed = SystemClock.elapsedRealtime() - startedAt;
+            Log.e(TAG, "isAvailable failed after " + elapsed + "ms", error);
+            notifyProbeTrace("failed", startedAt, error.getClass().getSimpleName() + ": " + error.getMessage());
+            call.reject("Native microphone availability check failed: " + error.getMessage(), error);
+        }
+    }
+
+    private void notifyProbeTrace(String phase, long startedAt, String detail) {
+        final JSObject trace = new JSObject();
+        trace.put("phase", phase);
+        trace.put("elapsedMs", SystemClock.elapsedRealtime() - startedAt);
+        trace.put("detail", detail);
+        notifyListeners("probeTrace", trace);
     }
 
     /**

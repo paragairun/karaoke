@@ -123,6 +123,7 @@ interface KaraokeMicPlugin {
     event: 'frame',
     handler: (e: { pcm: string; rms: number; seq: number; sampleRate: number }) => void,
   ): Promise<{ remove: () => Promise<void> }>;
+  addListener(event: 'probeTrace', handler: (e: { phase: string; elapsedMs: number; detail?: string }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
 let plugin: KaraokeMicPlugin | null = null;
@@ -146,12 +147,16 @@ export interface NativeMicDiagnostics {
   info: NativeMicInfo | null;
   available: boolean | null;
   error: string | null;
+  probeId: string | null;
+  elapsedMs: number | null;
+  nativeTrace: string | null;
 }
 
 let nativeMicDiagnostics: NativeMicDiagnostics = {
   stage: 'idle', detail: 'Microphone has not been started in this page session.',
   updatedAt: Date.now(), frames: 0, lastFrameLevel: null, lastFrameAt: null,
   info: null, available: null, error: null,
+  probeId: null, elapsedMs: null, nativeTrace: null,
 };
 const nativeMicDiagnosticListeners = new Set<(value: NativeMicDiagnostics) => void>();
 
@@ -226,59 +231,69 @@ function loadPlugin(): Promise<KaraokeMicPlugin | null> {
  * Returns null on the web, and on an APK predating the plugin. The result is
  * cached in the authoritative diagnostics snapshot and shared with callers.
  */
+let nativeProbeSequence = 0;
+
+/** Runs a bounded capability probe and records native entry/completion events. */
 export function probeNativeMic(): Promise<NativeMicInfo | null> {
   if (nativeMicDiagnostics.available !== null) return Promise.resolve(nativeMicDiagnostics.info);
   if (probeInFlight) return probeInFlight;
 
   const probing = (async (): Promise<NativeMicInfo | null> => {
-    let availableInfo: NativeMicInfo | null = null;
-    const p = await loadPlugin();
-    if (!p) {
-      if (nativeMicDiagnostics.stage !== 'plugin load failed') {
-        updateNativeMicDiagnostics({
-          stage: 'plugin unavailable',
-          detail: 'No native KaraokeMic plugin was registered.',
-          available: false,
-          info: null,
+    const startedAt = Date.now();
+    const probeId = String(startedAt) + '-' + (++nativeProbeSequence);
+    const elapsed = () => Date.now() - startedAt;
+    let traceHandle: { remove: () => Promise<void> } | null = null;
+    const mark = (stage: string, detail: string, patch: Partial<NativeMicDiagnostics> = {}) => {
+      updateNativeMicDiagnostics({ stage, detail, probeId, elapsedMs: elapsed(), ...patch });
+    };
+    mark('loading Capacitor plugin', 'Resolving the native KaraokeMic bridge; 8-second bound active.', {
+      available: null, info: null, error: null, nativeTrace: 'Waiting for Java trace.',
+    });
+    try {
+      const p = await withNativeMicTimeout('plugin load', loadPlugin(), 8000);
+      if (!p) {
+        if (nativeMicDiagnostics.stage !== 'plugin load failed') {
+          mark('plugin unavailable', 'No native KaraokeMic plugin was registered.', { available: false, info: null });
+        }
+        return null;
+      }
+      mark('plugin registered', 'JS plugin proxy created. Registering native trace listener.');
+      try {
+        traceHandle = await withNativeMicTimeout('native trace listener registration', p.addListener('probeTrace', event => {
+          mark('native method ' + event.phase, event.detail || 'Native probe trace received.', {
+            nativeTrace: event.phase + '; nativeElapsed=' + event.elapsedMs + 'ms',
+          });
+        }), 4000);
+        mark('trace listener registered', 'Native event listener is ready; dispatching isAvailable().');
+      } catch (traceError) {
+        mark('trace listener unavailable', 'Could not attach native trace listener; still attempting isAvailable().', {
+          nativeTrace: 'listener registration failed: ' + String(traceError),
         });
       }
-      return null;
-    }
-
-    try {
-      updateNativeMicDiagnostics({ stage: 'checking availability', detail: 'Calling KaraokeMic.isAvailable().' });
-      console.info('[nativeMic] stage: isAvailable');
-      const info = await withNativeMicTimeout('availability check', p.isAvailable());
-      availableInfo = info?.available ? info : null;
-      updateNativeMicDiagnostics({
-        stage: availableInfo ? 'plugin available' : 'plugin reports unavailable',
-        detail: availableInfo
-          ? `Permission=${info.hasPermission ?? 'unknown'}; usable input=${info.hasUsableMic ?? 'unknown'}; inputs=${info.inputs ?? 'not reported'}.`
+      mark('dispatching isAvailable', 'Calling the native KaraokeMic.isAvailable() bridge method.');
+      console.info('[nativeMic] dispatching isAvailable', { probeId });
+      const info = await withNativeMicTimeout('availability bridge response', Promise.resolve().then(() => p.isAvailable()), 8000);
+      const availableInfo = info && info.available ? info : null;
+      mark(availableInfo ? 'plugin available' : 'plugin reports unavailable',
+        availableInfo
+          ? 'Permission=' + (info.hasPermission || 'unknown') + '; usable input=' + (info.hasUsableMic ?? 'unknown') + '; inputs=' + (info.inputs || 'not reported') + '.'
           : 'KaraokeMic.isAvailable() returned available=false.',
-        info: availableInfo,
-        available: !!availableInfo,
-        error: null,
-      });
-    } catch (e) {
-      updateNativeMicDiagnostics({
-        stage: 'availability check failed',
-        detail: 'KaraokeMic.isAvailable() rejected.',
-        available: false,
-        info: null,
-        error: String(e),
-      });
-      console.info('[nativeMic] Not available in this build:', e);
+        { info: availableInfo, available: !!availableInfo, error: null });
+      return availableInfo;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      mark('availability probe failed', 'The last completed bridge step is shown above.', { available: false, info: null, error: message });
+      console.warn('[nativeMic] availability probe failed', { probeId, elapsedMs: elapsed(), error });
       return null;
+    } finally {
+      if (traceHandle) {
+        try { await withNativeMicTimeout('native trace listener cleanup', traceHandle.remove(), 2000); }
+        catch (error) { console.warn('[nativeMic] trace listener cleanup failed', error); }
+      }
     }
-
-    if (availableInfo) console.log('[nativeMic] Available:', availableInfo);
-    return availableInfo;
   })();
-
   probeInFlight = probing;
-  return probing.finally(() => {
-    if (probeInFlight === probing) probeInFlight = null;
-  });
+  return probing.finally(() => { if (probeInFlight === probing) probeInFlight = null; });
 }
 
 /**
@@ -513,5 +528,6 @@ export function __resetNativeMicForTest(): void {
     stage: 'idle', detail: 'Microphone has not been started in this page session.',
     updatedAt: Date.now(), frames: 0, lastFrameLevel: null, lastFrameAt: null,
     info: null, available: null, error: null,
+    probeId: null, elapsedMs: null, nativeTrace: null,
   };
 }
