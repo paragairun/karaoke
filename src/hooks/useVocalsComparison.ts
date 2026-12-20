@@ -1058,30 +1058,37 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         if (stream) connectUserStream(stream);
       }
 
-      // Reference audio: buffer if not done yet, then connect its dedicated graph.
+      // Reference-audio preparation must not hold the mic button in its
+      // "off" state. Native capture is already live at this point; buffering
+      // the guide stem can take seconds on mobile networks. Prepare it in the
+      // background while the mic/scoring loop starts immediately.
       const url = optionsRef.current.vocalsUrl;
       console.log('[HOOK] startAnalysis — vocalsUrl:', url ? url.slice(0, 50) : 'null',
         'elementReady:', !!refAudioElRef.current, 'graphReady:', !!refAnalyserRef.current);
 
-      if (url && !refAudioElRef.current) {
-        await bufferReferenceAudio(url);
-      }
-      if (refAudioElRef.current && !refAnalyserRef.current) {
-        console.log('[HOOK] startAnalysis — connecting reference graph');
-        await connectReferenceGraph();
-      } else if (refAudioElRef.current && refAnalyserRef.current) {
-        console.log('[HOOK] startAnalysis — reference graph already connected, resuming');
-        if (refAudioCtxRef.current?.state === 'suspended') {
-          await refAudioCtxRef.current.resume();
+      const prepareReference = async () => {
+        if (url && !refAudioElRef.current) {
+          await bufferReferenceAudio(url);
         }
-        if (optionsRef.current.isPlaying) {
-          refAudioElRef.current.currentTime = optionsRef.current.currentTime ?? 0;
-          refAudioElRef.current.play().catch(e =>
-            console.warn('[HOOK] startAnalysis — resume play() failed:', e));
+        if (refAudioElRef.current && !refAnalyserRef.current) {
+          console.log('[HOOK] startAnalysis — connecting reference graph');
+          await connectReferenceGraph();
+        } else if (refAudioElRef.current && refAnalyserRef.current) {
+          console.log('[HOOK] startAnalysis — reference graph already connected, resuming');
+          if (refAudioCtxRef.current?.state === 'suspended') {
+            await refAudioCtxRef.current.resume();
+          }
+          if (optionsRef.current.isPlaying) {
+            refAudioElRef.current.currentTime = optionsRef.current.currentTime ?? 0;
+            refAudioElRef.current.play().catch(e =>
+              console.warn('[HOOK] startAnalysis — resume play() failed:', e));
+          }
+        } else {
+          console.warn('[HOOK] startAnalysis — no vocalsUrl yet, reference will connect when it arrives');
         }
-      } else {
-        console.warn('[HOOK] startAnalysis — no vocalsUrl yet, reference will connect when it arrives');
-      }
+      };
+      void prepareReference().catch(error =>
+        console.warn('[HOOK] Reference preparation failed; mic capture remains active:', error));
 
       // Pre-allocate buffers for the analysis loop.
       const timeFloat = new Float32Array(FFT_SIZE);
