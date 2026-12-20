@@ -231,6 +231,7 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
   if (probeInFlight) return probeInFlight;
 
   const probing = (async (): Promise<NativeMicInfo | null> => {
+    let availableInfo: NativeMicInfo | null = null;
     const p = await loadPlugin();
     if (!p) {
       if (nativeMicDiagnostics.stage !== 'plugin load failed') {
@@ -248,7 +249,7 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
       updateNativeMicDiagnostics({ stage: 'checking availability', detail: 'Calling KaraokeMic.isAvailable().' });
       console.info('[nativeMic] stage: isAvailable');
       const info = await withNativeMicTimeout('availability check', p.isAvailable());
-      const availableInfo = info?.available ? info : null;
+      availableInfo = info?.available ? info : null;
       updateNativeMicDiagnostics({
         stage: availableInfo ? 'plugin available' : 'plugin reports unavailable',
         detail: availableInfo
