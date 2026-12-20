@@ -263,6 +263,8 @@ interface UseVocalsComparisonOptions {
    * so the default path is exactly what it was.
    */
   preferNativeMic?: boolean;
+  /** On Android's native player path, browser microphone fallback is forbidden. */
+  requireNativeMic?: boolean;
   /**
    * The backing track being played, for output-latency calibration.
    *
@@ -1015,6 +1017,10 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
           console.warn('[MIC] Native capture failed; falling back to getUserMedia:', e);
           recordStage('mic_permission', 'warning', 'native capture failed, using the browser mic');
         }
+      }
+
+      if (optionsRef.current.requireNativeMic && !nativeInfoRef.current) {
+        throw new Error('Native Android microphone is unavailable. Browser microphone fallback is disabled in the Android app.');
       }
 
       console.log('[MIC] Requesting microphone...');
