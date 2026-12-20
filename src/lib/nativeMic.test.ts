@@ -117,6 +117,18 @@ afterEach(() => {
 });
 
 describe('probeNativeMic', () => {
+  it('registers the Capacitor plugin synchronously without a dynamic module load', async () => {
+    const probing = probeNativeMic();
+
+    // loadPlugin must complete its registration step in the same JS turn;
+    // only the native availability bridge call is asynchronous.
+    expect(registerPluginCalls).toBe(1);
+    expect(fakePlugin.isAvailable).not.toHaveBeenCalled();
+
+    await expect(probing).resolves.toMatchObject({ sampleRate: 16000 });
+    expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
+  });
+
   it('reports what the plugin supports', async () => {
     const info = await probeNativeMic();
     expect(info).toMatchObject({ sampleRate: 16000, hopSamples: 512 });
