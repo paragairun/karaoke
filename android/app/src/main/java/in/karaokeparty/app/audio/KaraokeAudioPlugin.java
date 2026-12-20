@@ -1,0 +1,279 @@
+package in.karaokeparty.app.audio;
+
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+/**
+ * Native Android playback engine for KaraokeParty.
+ *
+ * Owns both audible stems. The instrumental player is the master clock; the
+ * optional guide player is independently gain-controlled and periodically
+ * corrected against that clock. Both use Android's normal MEDIA audio route.
+ * Microphone capture/scoring remains a separate input path.
+ */
+@CapacitorPlugin(name = "KaraokeAudio")
+public final class KaraokeAudioPlugin extends Plugin {
+    private static final String TAG = "KaraokeAudio";
+    private static final long SYNC_INTERVAL_MS = 250;
+    private static final long MAX_SYNC_DRIFT_MS = 100;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private ExoPlayer instrumental;
+    private ExoPlayer guide;
+    private String instrumentalUrl;
+    private String guideUrl;
+    private float instrumentalVolume = 1.0f;
+    private float guideVolume = 0.30f;
+    private boolean guideEnabled;
+    private boolean released;
+
+    private final Runnable syncGuide = new Runnable() {
+        @Override public void run() {
+            if (released) return;
+            if (instrumental != null && guide != null && instrumental.isPlaying() && guideEnabled) {
+                long master = instrumental.getCurrentPosition();
+                long secondary = guide.getCurrentPosition();
+                if (Math.abs(master - secondary) > MAX_SYNC_DRIFT_MS) {
+                    guide.seekTo(master);
+                }
+            }
+            main.postDelayed(this, SYNC_INTERVAL_MS);
+        }
+    };
+
+    private ExoPlayer createPlayer(boolean manageAudioFocus) {
+        AudioAttributes attributes = new AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build();
+        ExoPlayer player = new ExoPlayer.Builder(getContext()).build();
+        player.setAudioAttributes(attributes, manageAudioFocus);
+        player.setHandleAudioBecomingNoisy(true);
+        player.addListener(new Player.Listener() {
+            @Override public void onPlaybackStateChanged(int state) { notifyPlaybackState(); }
+            @Override public void onIsPlayingChanged(boolean isPlaying) { notifyPlaybackState(); }
+            @Override public void onPlayerError(PlaybackException error) {
+                Log.e(TAG, "Native playback error", error);
+                JSObject event = new JSObject();
+                event.put("message", error.getMessage() == null ? "Playback failed" : error.getMessage());
+                notifyListeners("playbackError", event);
+            }
+        });
+        return player;
+    }
+
+    private void ensurePlayers() {
+        if (instrumental == null) instrumental = createPlayer(true);
+        if (guide == null) guide = createPlayer(false);
+    }
+
+    @PluginMethod
+    public void isAvailable(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("available", true);
+        result.put("engineVersion", 1);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void load(PluginCall call) {
+        String backing = call.getString("instrumentalUrl");
+        String vocals = call.getString("guideUrl");
+        if (backing == null || backing.trim().isEmpty()) {
+            call.reject("An instrumental URL is required");
+            return;
+        }
+        main.post(() -> {
+            try {
+                ensurePlayers();
+                instrumental.pause();
+                guide.pause();
+                instrumentalUrl = backing;
+                guideUrl = vocals;
+                instrumental.setMediaItem(MediaItem.fromUri(backing));
+                instrumental.setVolume(instrumentalVolume);
+                instrumental.prepare();
+                if (vocals != null && !vocals.trim().isEmpty()) {
+                    guide.setMediaItem(MediaItem.fromUri(vocals));
+                    guide.setVolume(guideEnabled ? guideVolume : 0f);
+                    guide.prepare();
+                } else {
+                    guide.clearMediaItems();
+                }
+                JSObject result = new JSObject();
+                result.put("loaded", true);
+                result.put("hasGuide", vocals != null && !vocals.trim().isEmpty());
+                call.resolve(result);
+            } catch (Exception e) {
+                Log.e(TAG, "Could not load stems", e);
+                call.reject("Could not load audio: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void play(PluginCall call) {
+        main.post(() -> {
+            if (instrumental == null || instrumentalUrl == null) {
+                call.reject("Load the instrumental before playing");
+                return;
+            }
+            long position = instrumental.getCurrentPosition();
+            instrumental.play();
+            if (guide != null && guideUrl != null && guideEnabled) {
+                guide.seekTo(position);
+                guide.play();
+            }
+            main.removeCallbacks(syncGuide);
+            main.post(syncGuide);
+            call.resolve(status());
+        });
+    }
+
+    @PluginMethod
+    public void pause(PluginCall call) {
+        main.post(() -> {
+            if (instrumental != null) instrumental.pause();
+            if (guide != null) guide.pause();
+            main.removeCallbacks(syncGuide);
+            call.resolve(status());
+        });
+    }
+
+    @PluginMethod
+    public void seek(PluginCall call) {
+        long position = Math.max(0L, call.getLong("positionMs", 0L));
+        main.post(() -> {
+            if (instrumental != null) instrumental.seekTo(position);
+            if (guide != null && guideUrl != null) guide.seekTo(position);
+            call.resolve(status());
+        });
+    }
+
+    @PluginMethod
+    public void setVolumes(PluginCall call) {
+        double backing = call.getDouble("instrumental", (double) instrumentalVolume);
+        double vocals = call.getDouble("guide", (double) guideVolume);
+        instrumentalVolume = (float) Math.max(0d, Math.min(1d, backing));
+        guideVolume = (float) Math.max(0d, Math.min(1d, vocals));
+        main.post(() -> {
+            if (instrumental != null) instrumental.setVolume(instrumentalVolume);
+            if (guide != null) guide.setVolume(guideEnabled ? guideVolume : 0f);
+            call.resolve(status());
+        });
+    }
+
+    @PluginMethod
+    public void setGuideEnabled(PluginCall call) {
+        guideEnabled = call.getBoolean("enabled", false);
+        main.post(() -> {
+            if (guide != null) {
+                guide.setVolume(guideEnabled ? guideVolume : 0f);
+                if (guideEnabled && instrumental != null && instrumental.isPlaying()) {
+                    guide.seekTo(instrumental.getCurrentPosition());
+                    guide.play();
+                    main.removeCallbacks(syncGuide);
+                    main.post(syncGuide);
+                } else {
+                    guide.pause();
+                }
+            }
+            call.resolve(status());
+        });
+    }
+
+    @PluginMethod
+    public void unload(PluginCall call) {
+        main.post(() -> {
+            main.removeCallbacks(syncGuide);
+            if (instrumental != null) {
+                instrumental.stop();
+                instrumental.clearMediaItems();
+            }
+            if (guide != null) {
+                guide.stop();
+                guide.clearMediaItems();
+            }
+            instrumentalUrl = null;
+            guideUrl = null;
+            guideEnabled = false;
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void getStatus(PluginCall call) {
+        main.post(() -> call.resolve(status()));
+    }
+
+    private JSObject status() {
+        JSObject result = new JSObject();
+        result.put("loaded", instrumental != null && instrumentalUrl != null);
+        result.put("ready", instrumental != null && instrumental.getPlaybackState() == Player.STATE_READY);
+        result.put("ended", instrumental != null && instrumental.getPlaybackState() == Player.STATE_ENDED);
+        result.put("playing", instrumental != null && instrumental.isPlaying());
+        result.put("positionMs", instrumental == null ? 0 : instrumental.getCurrentPosition());
+        result.put("durationMs", instrumental == null || instrumental.getDuration() == C.TIME_UNSET ? 0 : instrumental.getDuration());
+        result.put("bufferedPositionMs", instrumental == null ? 0 : instrumental.getBufferedPosition());
+        result.put("guideEnabled", guideEnabled);
+        result.put("hasGuide", guideUrl != null);
+        result.put("instrumentalVolume", instrumentalVolume);
+        result.put("guideVolume", guideVolume);
+        result.put("outputDevices", describeOutputs());
+        return result;
+    }
+
+    private void notifyPlaybackState() {
+        JSObject event = status();
+        notifyListeners("playbackState", event);
+    }
+
+    private String describeOutputs() {
+        try {
+            AudioManager manager = (AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+            StringBuilder value = new StringBuilder();
+            for (AudioDeviceInfo device : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                if (value.length() > 0) value.append(',');
+                value.append(device.getType()).append(':').append(device.getProductName());
+            }
+            return value.toString();
+        } catch (Exception e) {
+            return "unavailable";
+        }
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        // The player pauses with the foreground activity. The native engine
+        // never leaves a hidden stream running behind a suspended WebView.
+        if (instrumental != null) instrumental.pause();
+        if (guide != null) guide.pause();
+        main.removeCallbacks(syncGuide);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        released = true;
+        main.removeCallbacks(syncGuide);
+        if (instrumental != null) { instrumental.release(); instrumental = null; }
+        if (guide != null) { guide.release(); guide = null; }
+        super.handleOnDestroy();
+    }
+}
