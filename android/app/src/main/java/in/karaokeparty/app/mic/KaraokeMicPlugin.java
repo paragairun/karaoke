@@ -117,6 +117,20 @@ public class KaraokeMicPlugin extends Plugin {
      * plugin simply has no implementation, in which case the call rejects and
      * the web side carries on with getUserMedia.
      */
+    /** Minimal bridge diagnostic: proves this exact native plugin is installed and callable. */
+    @PluginMethod
+    public void ping(PluginCall call) {
+        final long startedAt = SystemClock.elapsedRealtime();
+        Log.i(TAG, "ping entered");
+        notifyProbeTrace("ping-entered", startedAt, "Native KaraokeMic.ping() reached Java.");
+        final JSObject result = new JSObject();
+        result.put("pong", true);
+        result.put("plugin", "KaraokeMic");
+        result.put("version", 1);
+        notifyProbeTrace("ping-completed", startedAt, "Native plugin ping completed.");
+        call.resolve(result);
+    }
+
     @PluginMethod
     public void isAvailable(PluginCall call) {
         final long startedAt = SystemClock.elapsedRealtime();
