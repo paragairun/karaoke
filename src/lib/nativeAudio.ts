@@ -16,6 +16,7 @@ export interface NativeAudioStatus {
 }
 
 interface KaraokeAudioPlugin {
+  isAvailable(): Promise<{ available: boolean; engineVersion: number }>;
   load(options: { instrumentalUrl: string; guideUrl?: string | null }): Promise<{ loaded: boolean; hasGuide: boolean }>;
   play(): Promise<NativeAudioStatus>;
   pause(): Promise<NativeAudioStatus>;
@@ -43,7 +44,17 @@ export function isNativeAudioPlatform(): boolean {
 
 export async function loadNativeAudio(instrumentalUrl: string, guideUrl?: string | null) {
   if (!instrumentalUrl) throw new Error('The instrumental audio URL is missing');
-  return getPlugin().load({ instrumentalUrl, guideUrl });
+  const plugin = getPlugin();
+  let capability: { available: boolean; engineVersion: number };
+  try {
+    capability = await plugin.isAvailable();
+  } catch {
+    throw new Error('This KaraokeParty Android app is outdated. Install the latest test APK to use native audio playback.');
+  }
+  if (!capability.available || capability.engineVersion !== 1) {
+    throw new Error('The installed KaraokeParty Android app does not support this audio engine. Please update the app.');
+  }
+  return plugin.load({ instrumentalUrl, guideUrl });
 }
 
 export async function playNativeAudio() {
