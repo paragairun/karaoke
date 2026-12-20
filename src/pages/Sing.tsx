@@ -479,6 +479,7 @@ const Sing = () => {
 
   const {
     isActive: isMicActive,
+    isStarting: isMicStarting,
     metrics,
     error: micError,
     startAnalysis,
@@ -2092,7 +2093,7 @@ const Sing = () => {
         {/* Controls */}
         <div className="flex items-center justify-between max-w-4xl mx-auto mb-3">
           <Button
-            variant="outline" size="icon" onClick={toggleMic}
+            variant="outline" size="icon" onClick={toggleMic} disabled={isMicStarting}
             className={`w-12 h-12 rounded-full ${isMicActive ? 'bg-primary text-primary-foreground border-primary' : ''}`}
           >
             {isMicActive ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
