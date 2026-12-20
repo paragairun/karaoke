@@ -287,7 +287,6 @@ const Sing = () => {
   } | null>(null);
   const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
   const [vocalsEnabled, setVocalsEnabled] = useState(true);
-  const [nativeMicAvailable, setNativeMicAvailable] = useState(false);
   const [livePAEnabled, setLivePAEnabled] = useState(false);
   const [livePAVolume, setLivePAVolume] = useState(70);
   // Blob URL derived from a single fetch of the vocals stem — drives both the
@@ -449,15 +448,11 @@ const Sing = () => {
   );
 
   // Live PA is intentionally hidden unless explicitly opted into on a native
-  // Android build with the matching plugin. Old APKs and web sessions retain
-  // the existing microphone/scoring experience without a nonfunctional switch.
+  // build with the matching plugin. The nativeMic module owns the one shared
+  // capability probe; this page only requests it and renders its snapshot.
   useEffect(() => {
     if (!livePAOptIn || !Capacitor.isNativePlatform()) return;
-    let alive = true;
-    probeNativeMic().then(info => {
-      if (alive) setNativeMicAvailable(!!info);
-    }).catch(() => { if (alive) setNativeMicAvailable(false); });
-    return () => { alive = false; };
+    void probeNativeMic();
   }, [livePAOptIn]);
 
   // OFF BY DEFAULT, and it stays that way until it has been confirmed on a
@@ -562,9 +557,9 @@ const Sing = () => {
     || new URLSearchParams(window.location.search).get('debugAudio') === '1';
   const [nativeMicDiagnostics, setNativeMicDiagnostics] = useState<NativeMicDiagnostics>(getNativeMicDiagnostics);
   useEffect(() => {
-    if (!showAudioDebug) return;
+    if (!showAudioDebug && !livePAOptIn) return;
     return subscribeNativeMicDiagnostics(setNativeMicDiagnostics);
-  }, [showAudioDebug]);
+  }, [showAudioDebug, livePAOptIn]);
 
   // Routing facts for the debug panel. Polled rather than computed once: the
   // mic can be re-opened mid-session and device labels only appear after
@@ -2157,7 +2152,7 @@ const Sing = () => {
           </div>
         )}
 
-        {livePAOptIn && nativeMicAvailable && (
+        {livePAOptIn && nativeMicDiagnostics.available === true && (
           <div className="flex flex-col gap-2 max-w-4xl mx-auto mt-3">
             <div className="flex items-center justify-between gap-3">
               <Button
