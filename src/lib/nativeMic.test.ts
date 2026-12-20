@@ -102,6 +102,7 @@ beforeEach(() => {
   registerPluginCalls = 0;
   removeSpy = vi.fn().mockResolvedValue(undefined);
   fakePlugin = {
+    ping: vi.fn().mockResolvedValue({ pong: true, plugin: 'KaraokeMic', version: 1 }),
     isAvailable: vi.fn().mockResolvedValue({ available: true, sampleRate: 16000, hopSamples: 512, unprocessedSupported: true }),
     start: vi.fn().mockResolvedValue({ source: 'unprocessed', captureRate: 16000, sampleRate: 16000, hopSamples: 512 }),
     stop: vi.fn().mockResolvedValue(undefined),
@@ -124,10 +125,22 @@ describe('probeNativeMic', () => {
     // loadPlugin must complete its registration step in the same JS turn;
     // only the native availability bridge call is asynchronous.
     expect(registerPluginCalls).toBe(1);
+    expect(fakePlugin.ping).not.toHaveBeenCalled();
     expect(fakePlugin.isAvailable).not.toHaveBeenCalled();
 
     await expect(probing).resolves.toMatchObject({ sampleRate: 16000 });
+    expect(fakePlugin.ping).toHaveBeenCalledTimes(1);
+    expect(fakePlugin.ping.mock.invocationCallOrder[0]).toBeLessThan(fakePlugin.isAvailable.mock.invocationCallOrder[0]);
     expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops before availability when the installed APK does not implement ping', async () => {
+    fakePlugin.ping.mockRejectedValue(new Error('not implemented'));
+    expect(await probeNativeMic()).toBeNull();
+    expect(fakePlugin.ping).toHaveBeenCalledTimes(1);
+    expect(fakePlugin.isAvailable).not.toHaveBeenCalled();
+    const { getNativeMicDiagnostics } = await import('./nativeMic');
+    expect(getNativeMicDiagnostics()).toMatchObject({ stage: 'availability probe failed', error: expect.stringContaining('not implemented') });
   });
 
   it('reports what the plugin supports', async () => {
