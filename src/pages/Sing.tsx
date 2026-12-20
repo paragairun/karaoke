@@ -554,8 +554,12 @@ const Sing = () => {
   // Temporarily expose the diagnostics panel in the Android app, where the
   // native microphone path is mandatory. This is observational only: it does
   // not change capture selection or startup behaviour.
-  const showAudioDebug = new URLSearchParams(window.location.search).get('debugAudio') === '1'
-    || (androidNativeAudio && livePAOptIn);
+  // Keep diagnostics visible on every Android native-audio session. Do not
+  // depend on the livePA query surviving redirects from the configured
+  // server.url; microphone diagnosis must remain available even if that
+  // opt-in parameter is stripped by navigation or canonical URL handling.
+  const showAudioDebug = androidNativeAudio
+    || new URLSearchParams(window.location.search).get('debugAudio') === '1';
   const [nativeMicDiagnostics, setNativeMicDiagnostics] = useState<NativeMicDiagnostics>(getNativeMicDiagnostics);
   useEffect(() => {
     if (!showAudioDebug) return;
