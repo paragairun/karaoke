@@ -298,7 +298,12 @@ export function startNativeMic(
   }
 
   updateNativeMicDiagnostics({ stage: 'starting', detail: 'Native microphone startup requested.', frames: 0, lastFrameLevel: null, lastFrameAt: null, error: null });
-  const startup = startNativeMicOnce(onFrame).catch(error => {
+  const startup = (async () => {
+    // A new capture cannot begin until a previously requested shutdown has
+    // completed. This keeps start/stop ordering under this module's control.
+    if (nativeStopInFlight) await nativeStopInFlight;
+    return startNativeMicOnce(onFrame);
+  })().catch(error => {
     updateNativeMicDiagnostics({ stage: 'startup failed', detail: 'Native microphone startup rejected.', error: String(error) });
     throw error;
   });
