@@ -17,7 +17,7 @@ export async function registerAndroidPushToken(userId: string): Promise<void> {
   const { token } = await KaraokePush.requestPermissionAndGetToken();
   if (!token) throw new Error("Firebase returned an empty registration token");
 
-  const { error } = await (supabase as any).from("android_push_tokens").upsert(
+  const { error } = await supabase.from("android_push_tokens").upsert(
     { token, user_id: userId, platform: "android", updated_at: new Date().toISOString() },
     { onConflict: "token" },
   );
