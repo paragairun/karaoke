@@ -329,6 +329,13 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
       runtime: collectWebRuntimeDiagnostics(),
     });
     try {
+      const p = await withNativeMicTimeout('plugin load', loadPlugin(), 8000);
+      if (!p) {
+        if (nativeMicDiagnostics.stage !== 'plugin load failed') {
+          mark('plugin unavailable', 'No native KaraokeMic plugin was registered.', { available: false, info: null });
+        }
+        return null;
+      }
       if (navigator.permissions?.query) {
         try {
           const permission = await navigator.permissions.query({ name: 'microphone' as PermissionName });
@@ -340,13 +347,6 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
         }
       } else {
         updateNativeMicDiagnostics({ runtime: { ...nativeMicDiagnostics.runtime, webMicPermission: 'Permissions API unavailable' } });
-      }
-      const p = await withNativeMicTimeout('plugin load', loadPlugin(), 8000);
-      if (!p) {
-        if (nativeMicDiagnostics.stage !== 'plugin load failed') {
-          mark('plugin unavailable', 'No native KaraokeMic plugin was registered.', { available: false, info: null });
-        }
-        return null;
       }
       mark('plugin registered', 'JS plugin proxy created. Registering native trace listener.');
       try {
