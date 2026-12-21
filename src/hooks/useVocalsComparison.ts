@@ -262,6 +262,8 @@ interface UseVocalsComparisonOptions {
    * so the default path is exactly what it was.
    */
   preferNativeMic?: boolean;
+  /** Native capture is mandatory on Android; never use WebView getUserMedia. */
+  requireNativeMic?: boolean;
   /**
    * The backing track being played, for output-latency calibration.
    *
@@ -1029,17 +1031,25 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             recordStage('mic_permission', 'ok', `native: ${info.source ?? 'unknown'} @ ${info.sampleRate} Hz`);
           }
         } catch (e) {
-          // Native capture is an optimization for Bluetooth routing, not a
-          // hard dependency. Preserve microphone functionality by falling
-          // through to the established browser getUserMedia path.
-          console.warn('[MIC] Native capture failed; falling back to browser microphone:', e);
+          if (optionsRef.current.requireNativeMic) {
+            // Android native-player mode must never open WebView capture:
+            // getUserMedia can move Bluetooth output off the A2DP media route
+            // and bypass Live PA's authoritative AudioRecord stream.
+            throw new Error('Native Android microphone startup failed: ' + (e instanceof Error ? e.message : String(e)));
+          }
+          console.warn('[MIC] Native capture failed; using browser microphone:', e);
           recordStage('mic_permission', 'warning', 'native capture failed; using browser microphone');
+        }
+        if (optionsRef.current.requireNativeMic && !nativeInfoRef.current) {
+          throw new Error('Native Android microphone is unavailable. WebView microphone capture is disabled.');
         }
       }
 
-      console.log('[MIC] Requesting microphone...');
-      recordStage('mic_permission', 'pending', 'requesting...');
-      const stream = nativeInfoRef.current ? null : await requestMicrophone();
+      if (!optionsRef.current.requireNativeMic) {
+        console.log('[MIC] Requesting browser microphone...');
+        recordStage('mic_permission', 'pending', 'requesting...');
+      }
+      const stream = nativeInfoRef.current || optionsRef.current.requireNativeMic ? null : await requestMicrophone();
       if (startGeneration !== startGenerationRef.current) {
         if (stream) await cleanupAudio(stream, null);
         return;
