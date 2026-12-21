@@ -262,8 +262,6 @@ interface UseVocalsComparisonOptions {
    * so the default path is exactly what it was.
    */
   preferNativeMic?: boolean;
-  /** On Android's native player path, browser microphone fallback is forbidden. */
-  requireNativeMic?: boolean;
   /**
    * The backing track being played, for output-latency calibration.
    *
@@ -1000,9 +998,9 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       // screen and plays nothing. The plugin's AudioRecord never asks for
       // that path, so playback stays on A2DP.
       //
-      // On the website, or when native capture is optional, an unavailable
-      // plugin uses the browser microphone. Android native-player mode sets
-      // requireNativeMic and refuses that fallback below.
+      // Native capture is preferred where available, but it is never a
+      // prerequisite for scoring. If the plugin is absent or capture fails,
+      // continue through the established browser getUserMedia path.
       nativeInfoRef.current = null;
       nativeFramesRef.current = 0;
       nativeLevelRef.current = 0;
@@ -1031,15 +1029,12 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             recordStage('mic_permission', 'ok', `native: ${info.source ?? 'unknown'} @ ${info.sampleRate} Hz`);
           }
         } catch (e) {
-          // A required native capture failure is surfaced below; the Android
-          // app must never silently switch back to WebView microphone capture.
-          console.warn('[MIC] Native capture failed:', e);
-          recordStage('mic_permission', 'warning', 'native capture failed');
+          // Native capture is an optimization for Bluetooth routing, not a
+          // hard dependency. Preserve microphone functionality by falling
+          // through to the established browser getUserMedia path.
+          console.warn('[MIC] Native capture failed; falling back to browser microphone:', e);
+          recordStage('mic_permission', 'warning', 'native capture failed; using browser microphone');
         }
-      }
-
-      if (optionsRef.current.requireNativeMic && !nativeInfoRef.current) {
-        throw new Error('Native Android microphone is unavailable. Browser microphone fallback is disabled in the Android app.');
       }
 
       console.log('[MIC] Requesting microphone...');
