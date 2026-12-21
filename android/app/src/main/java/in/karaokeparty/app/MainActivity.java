@@ -44,6 +44,14 @@ public class MainActivity extends BridgeActivity {
 
     private static final int MIC_PERMISSION_REQUEST_CODE = 1001;
 
+    // Read-only lifecycle breadcrumbs consumed by KaraokeMic.diagnostics().
+    public static volatile String micPluginRegistration = "not attempted";
+    public static volatile String bridgeLifecycle = "not created";
+    public static volatile String osMicPermission = "unknown";
+    public static volatile int webMicPermissionRequests = 0;
+    public static volatile String lastWebMicPermissionResources = "-";
+    public static volatile String lastWebMicPermissionDecision = "-";
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // Layer 0: the native microphone, registered BEFORE super.onCreate.
@@ -65,7 +73,9 @@ public class MainActivity extends BridgeActivity {
         // reports an unavailable/mismatched native implementation instead of
         // silently falling back to WebView microphone capture. See
         // src/lib/nativeMic.ts.
+        micPluginRegistration = "registering KaraokeMicPlugin";
         registerPlugin(KaraokeMicPlugin.class);
+        micPluginRegistration = "KaraokeMicPlugin registered before super.onCreate";
         registerPlugin(KaraokeAudioPlugin.class);
 
         // The React Cast control calls this native plugin to open the
@@ -74,6 +84,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(KaraokePushPlugin.class);
 
         super.onCreate(savedInstanceState);
+        bridgeLifecycle = "BridgeActivity.onCreate completed";
+        osMicPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED";
 
         // Layer 1: request the OS-level microphone permission up front,
         // on app launch, rather than waiting for the user to tap Sing and
@@ -82,6 +95,7 @@ public class MainActivity extends BridgeActivity {
         // and Sing.tsx's existing mic-error UI handles that gracefully.
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
+            osMicPermission = "REQUESTED";
             ActivityCompat.requestPermissions(
                     this,
                     new String[]{Manifest.permission.RECORD_AUDIO},
@@ -104,9 +118,13 @@ public class MainActivity extends BridgeActivity {
                                     MainActivity.this, Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED;
 
+                            webMicPermissionRequests++;
+                            lastWebMicPermissionResources = java.util.Arrays.toString(request.getResources());
                             if (granted) {
+                                lastWebMicPermissionDecision = "GRANTED";
                                 request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                             } else {
+                                lastWebMicPermissionDecision = "DENIED_OS_PERMISSION";
                                 request.deny();
                             }
                             return;
@@ -114,6 +132,9 @@ public class MainActivity extends BridgeActivity {
                     }
                     // Not an audio request (e.g. camera, which this app never
                     // uses) -- deny by default, principle of least privilege.
+                    webMicPermissionRequests++;
+                    lastWebMicPermissionResources = java.util.Arrays.toString(request.getResources());
+                    lastWebMicPermissionDecision = "DENIED_UNSUPPORTED_RESOURCE";
                     request.deny();
                 });
             }
@@ -123,6 +144,10 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == MIC_PERMISSION_REQUEST_CODE) {
+            osMicPermission = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                ? "GRANTED" : "DENIED";
+        }
         // No extra action needed here -- if the user grants RECORD_AUDIO
         // after this callback, the next getUserMedia() call (e.g. tapping
         // the mic toggle again) will re-check the permission in
