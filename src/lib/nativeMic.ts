@@ -116,6 +116,7 @@ export function decodePcmFrame(base64: string, gain = ANALYSIS_GAIN): Float32Arr
 
 interface KaraokeMicPlugin {
   ping(): Promise<{ pong: boolean; plugin: string; version: number }>;
+  diagnostics(): Promise<Record<string, string>>;
   isAvailable(): Promise<NativeMicInfo & { available: boolean }>;
   start(): Promise<NativeMicInfo>;
   stop(): Promise<void>;
@@ -155,6 +156,46 @@ export interface NativeMicDiagnostics {
   probeId: string | null;
   elapsedMs: number | null;
   nativeTrace: string | null;
+  runtime: Record<string, string>;
+  nativeRuntime: Record<string, string>;
+  events: string[];
+}
+
+const NATIVE_MIC_DIAGNOSTIC_BUILD = 'kp-native-mic-e2e-2026-12-21-r1';
+
+function collectWebRuntimeDiagnostics(): Record<string, string> {
+  const w = window as Window & {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string; Plugins?: unknown };
+    Android?: unknown;
+    androidBridge?: unknown;
+  };
+  const cap = w.Capacitor;
+  const bridgeKeys = Object.keys(w).filter(k => /capacitor|androidbridge|webkitmessage/i.test(k)).slice(0, 20);
+  return {
+    diagnosticBuild: NATIVE_MIC_DIAGNOSTIC_BUILD,
+    capturedAt: new Date().toISOString(),
+    href: window.location.origin + window.location.pathname,
+    queryKeys: Array.from(new URLSearchParams(window.location.search).keys()).join(',') || '-',
+    readyState: document.readyState,
+    visibility: document.visibilityState,
+    secureContext: String(window.isSecureContext),
+    online: String(navigator.onLine),
+    userAgent: navigator.userAgent,
+    platform: navigator.platform || '-',
+    language: navigator.language || '-',
+    capacitorObject: String(!!cap),
+    capacitorPlatform: (() => { try { return cap?.getPlatform?.() ?? 'unavailable'; } catch (e) { return 'error: ' + String(e); } })(),
+    capacitorNative: (() => { try { return String(cap?.isNativePlatform?.() ?? 'unavailable'); } catch (e) { return 'error: ' + String(e); } })(),
+    capacitorPluginsObject: String(!!cap?.Plugins),
+    nativeBridgeGlobals: bridgeKeys.join(',') || '-',
+    mediaDevices: String(!!navigator.mediaDevices),
+    getUserMedia: String(!!navigator.mediaDevices?.getUserMedia),
+    audioContext: String(!!(window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)),
+    permissionsApi: String(!!navigator.permissions?.query),
+    serviceWorkerSupported: String('serviceWorker' in navigator),
+    serviceWorkerController: String(!!navigator.serviceWorker?.controller),
+    cacheStorage: String(!!window.caches),
+  };
 }
 
 let nativeMicDiagnostics: NativeMicDiagnostics = {
@@ -162,11 +203,18 @@ let nativeMicDiagnostics: NativeMicDiagnostics = {
   updatedAt: Date.now(), frames: 0, lastFrameLevel: null, lastFrameAt: null,
   info: null, available: null, error: null,
   probeId: null, elapsedMs: null, nativeTrace: null,
+  runtime: collectWebRuntimeDiagnostics(), nativeRuntime: {},
+  events: ['module-init @ ' + new Date().toISOString() + ' | ' + NATIVE_MIC_DIAGNOSTIC_BUILD],
 };
 const nativeMicDiagnosticListeners = new Set<(value: NativeMicDiagnostics) => void>();
 
 function updateNativeMicDiagnostics(patch: Partial<NativeMicDiagnostics>, notify = true) {
-  nativeMicDiagnostics = { ...nativeMicDiagnostics, ...patch, updatedAt: Date.now() };
+  const now = Date.now();
+  const nextStage = patch.stage;
+  const nextEvents = nextStage && nextStage !== nativeMicDiagnostics.stage
+    ? [...nativeMicDiagnostics.events, new Date(now).toISOString() + ' | ' + nextStage + ' | ' + (patch.detail ?? '')].slice(-100)
+    : nativeMicDiagnostics.events;
+  nativeMicDiagnostics = { ...nativeMicDiagnostics, ...patch, events: nextEvents, updatedAt: now };
   if (notify) nativeMicDiagnosticListeners.forEach(listener => listener({ ...nativeMicDiagnostics }));
 }
 
@@ -199,12 +247,14 @@ function loadPlugin(): Promise<KaraokeMicPlugin | null> {
   if (plugin) return Promise.resolve(plugin);
   if (pluginLoadInFlight) return pluginLoadInFlight;
 
-  updateNativeMicDiagnostics({ stage: 'loading Capacitor plugin', detail: 'Resolving the native KaraokeMic bridge.' });
+  const loadStarted = performance.now();
+  updateNativeMicDiagnostics({ stage: 'loading Capacitor plugin', detail: 'Resolving the native KaraokeMic bridge; diagnostic build=' + NATIVE_MIC_DIAGNOSTIC_BUILD });
   let loaded: KaraokeMicPlugin | null = null;
   try {
-    // Capacitor is statically imported with the application bundle. Avoid a
-    // second asynchronous module/chunk load before the native bridge exists.
-    if (!Capacitor.isNativePlatform()) {
+    updateNativeMicDiagnostics({ stage: 'checking Capacitor platform', detail: 'Calling Capacitor.isNativePlatform().' });
+    const nativePlatform = Capacitor.isNativePlatform();
+    updateNativeMicDiagnostics({ stage: 'Capacitor platform checked', detail: 'isNativePlatform=' + nativePlatform + '; getPlatform=' + Capacitor.getPlatform() + '; elapsed=' + (performance.now() - loadStarted).toFixed(1) + 'ms' });
+    if (!nativePlatform) {
       updateNativeMicDiagnostics({
         stage: 'not a native platform',
         detail: 'Capacitor reports this page is not running in a native app.',
@@ -214,9 +264,10 @@ function loadPlugin(): Promise<KaraokeMicPlugin | null> {
     }
     // Registration is lazy; the shared availability probe below verifies
     // that the installed APK actually implements the native methods.
+    updateNativeMicDiagnostics({ stage: 'registering plugin proxy', detail: 'Calling registerPlugin<KaraokeMicPlugin>("KaraokeMic").' });
     loaded = registerPlugin<KaraokeMicPlugin>('KaraokeMic');
     plugin = loaded;
-    updateNativeMicDiagnostics({ stage: 'plugin registered', detail: 'KaraokeMic bridge registered; checking native implementation.' });
+    updateNativeMicDiagnostics({ stage: 'plugin registered', detail: 'JS proxy registered synchronously in ' + (performance.now() - loadStarted).toFixed(1) + 'ms.' });
   } catch (error) {
     updateNativeMicDiagnostics({
       stage: 'plugin load failed',
@@ -280,7 +331,7 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
         });
       }
       mark('dispatching native ping', 'Calling KaraokeMic.ping() to prove this installed APK can dispatch to this exact Java plugin.');
-      console.info('[nativeMic] dispatching native ping', { probeId });
+      console.info('[nativeMic] dispatching native ping', { probeId, diagnosticBuild: NATIVE_MIC_DIAGNOSTIC_BUILD, runtime: collectWebRuntimeDiagnostics() });
       const ping = await withNativeMicTimeout('native plugin ping', Promise.resolve().then(() => p.ping()), 4000);
       if (!ping?.pong || ping.plugin !== 'KaraokeMic' || ping.version !== 1) {
         throw new Error('Native KaraokeMic ping returned an unexpected response: ' + JSON.stringify(ping));
@@ -288,6 +339,15 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
       mark('native ping succeeded', 'Java plugin responded: ' + ping.plugin + ' v' + ping.version + '.', {
         nativeTrace: 'ping=ok; plugin=' + ping.plugin + '; version=' + ping.version,
       });
+      mark('requesting native runtime diagnostics', 'Ping proved Java dispatch. Collecting Android version, permission, audio service and device inventory.');
+      try {
+        const nativeRuntime = await withNativeMicTimeout('native runtime diagnostics', Promise.resolve().then(() => p.diagnostics()), 5000);
+        updateNativeMicDiagnostics({ nativeRuntime });
+        console.info('[nativeMic] native runtime diagnostics', nativeRuntime);
+        mark('native runtime diagnostics received', 'Android diagnostic snapshot received (' + Object.keys(nativeRuntime).length + ' fields).');
+      } catch (diagnosticError) {
+        mark('native runtime diagnostics failed', 'Ping worked, but native diagnostics() failed: ' + String(diagnosticError));
+      }
       mark('dispatching isAvailable', 'Ping succeeded. Calling the native KaraokeMic.isAvailable() bridge method.');
       console.info('[nativeMic] dispatching isAvailable', { probeId });
       const info = await withNativeMicTimeout('availability bridge response', Promise.resolve().then(() => p.isAvailable()), 8000);
