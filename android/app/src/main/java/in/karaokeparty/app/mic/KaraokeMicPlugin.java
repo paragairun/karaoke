@@ -164,6 +164,14 @@ public class KaraokeMicPlugin extends Plugin {
                 androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
                     == android.content.pm.PackageManager.PERMISSION_GRANTED);
             result.put("pluginPermissionState", String.valueOf(getPermissionState(MIC_ALIAS)));
+            result.put("captureRunning", running);
+            result.put("activeAudioSource", activeSource);
+            result.put("captureRate", captureRate);
+            result.put("readerThreadAlive", readerThread != null && readerThread.isAlive());
+            result.put("readerThreadName", readerThread == null ? "none" : readerThread.getName());
+            result.put("audioRecordPresent", recorder != null);
+            result.put("audioRecordState", recorder == null ? "none" : recorder.getState());
+            result.put("audioRecordRecordingState", recorder == null ? "none" : recorder.getRecordingState());
             result.put("audioManagerPresent", am != null);
             if (am != null) {
                 result.put("audioMode", am.getMode());
