@@ -493,12 +493,10 @@ const Sing = () => {
     // runs inside vocal sections (see isInVocalSection). All scoring lives in
     // the hook's SessionScorer; this page only displays and submits it.
     scoringEnabled: scoringWindowOpen,
-    // Android native-player mode always uses the app's AudioRecord path;
-    // it is required there and never silently falls back to WebView capture.
-    // The optional URL flag remains available for explicit native testing on
-    // other platforms. The web experience continues to use getUserMedia.
+    // Prefer AudioRecord on Android to preserve Bluetooth A2DP routing, but
+    // retain getUserMedia as the recovery path when native capture is absent
+    // or unavailable. The optional URL flag remains available for testing.
     preferNativeMic: useNativeMic,
-    requireNativeMic: androidNativeAudio,
     // Only when explicitly asked for — see useLatencyCalibration above.
     // Without a URL the hook builds no envelope, measures nothing, and leaves
     // the timing offset at zero, which is exactly the behaviour that shipped
