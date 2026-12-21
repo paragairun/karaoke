@@ -145,6 +145,12 @@ public class KaraokeMicPlugin extends Plugin {
             final android.content.pm.PackageInfo packageInfo =
                 context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             result.put("pluginClass", getClass().getName());
+            result.put("activityPluginRegistration", in.karaokeparty.app.MainActivity.micPluginRegistration);
+            result.put("activityBridgeLifecycle", in.karaokeparty.app.MainActivity.bridgeLifecycle);
+            result.put("activityOsMicPermission", in.karaokeparty.app.MainActivity.osMicPermission);
+            result.put("webMicPermissionRequests", in.karaokeparty.app.MainActivity.webMicPermissionRequests);
+            result.put("lastWebMicPermissionResources", in.karaokeparty.app.MainActivity.lastWebMicPermissionResources);
+            result.put("lastWebMicPermissionDecision", in.karaokeparty.app.MainActivity.lastWebMicPermissionDecision);
             result.put("packageName", context.getPackageName());
             result.put("versionName", packageInfo.versionName == null ? "unknown" : packageInfo.versionName);
             result.put("versionCode", packageInfo.versionCode);
