@@ -59,6 +59,12 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
     `outputDelay    ${typeof debug.outputDelayMs === "number" ? debug.outputDelayMs.toFixed(0) + "ms" : "-"}`,
     debug.micError ? `micError       ${debug.micError}` : null,
     debug.nativeStartup ? [
+      `--- web runtime ---`,
+      ...Object.entries(debug.nativeStartup.runtime).map(([key, value]) => key.padEnd(24) + value),
+      `--- native runtime ---`,
+      ...Object.entries(debug.nativeStartup.nativeRuntime).map(([key, value]) => key.padEnd(24) + value),
+      `--- diagnostic timeline ---`,
+      ...debug.nativeStartup.events,
       `--- native startup ---`,
       `stage          ${debug.nativeStartup.stage}`,
       `probeId        ${debug.nativeStartup.probeId ?? "-"}`,
@@ -152,7 +158,10 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
               </div>
               <div className="flex justify-between"><span className="text-muted-foreground">probe elapsed</span><span>{debug.nativeStartup.elapsedMs == null ? "-" : debug.nativeStartup.elapsedMs + "ms"}</span></div>
               <p className="text-muted-foreground break-words">Probe: {debug.nativeStartup.probeId ?? "-"}</p>
+              <p className="text-muted-foreground break-words">Build: {debug.nativeStartup.runtime.diagnosticBuild ?? "-"}</p>
+              <p className="text-muted-foreground break-words">Capacitor: {debug.nativeStartup.runtime.capacitorPlatform ?? "-"} / native={debug.nativeStartup.runtime.capacitorNative ?? "-"}</p>
               <p className="text-muted-foreground break-words">Native trace: {debug.nativeStartup.nativeTrace ?? "-"}</p>
+              <p className="text-muted-foreground break-words">Trace events: {debug.nativeStartup.events.length}</p>
               <div className="flex justify-between"><span className="text-muted-foreground">plugin available</span><span>{String(debug.nativeStartup.available ?? "-")}</span></div>
               <p className="text-muted-foreground break-words">{debug.nativeStartup.detail}</p>
               <div className="flex justify-between"><span className="text-muted-foreground">PCM frames</span><span>{debug.nativeStartup.frames}</span></div>
