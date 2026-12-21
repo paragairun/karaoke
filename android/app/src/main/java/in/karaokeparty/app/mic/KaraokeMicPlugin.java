@@ -131,6 +131,93 @@ public class KaraokeMicPlugin extends Plugin {
         call.resolve(result);
     }
 
+    /**
+     * Read-only environment snapshot. This deliberately does not open AudioRecord,
+     * change audio routing, request permission, or start capture.
+     */
+    @PluginMethod
+    public void diagnostics(PluginCall call) {
+        final long startedAt = SystemClock.elapsedRealtime();
+        try {
+            final JSObject result = new JSObject();
+            final android.content.Context context = getContext();
+            final AudioManager am = (AudioManager) context.getSystemService(android.content.Context.AUDIO_SERVICE);
+            final android.content.pm.PackageInfo packageInfo =
+                context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            result.put("pluginClass", getClass().getName());
+            result.put("activityPluginRegistration", in.karaokeparty.app.MainActivity.micPluginRegistration);
+            result.put("activityBridgeLifecycle", in.karaokeparty.app.MainActivity.bridgeLifecycle);
+            result.put("activityOsMicPermission", in.karaokeparty.app.MainActivity.osMicPermission);
+            result.put("webMicPermissionRequests", in.karaokeparty.app.MainActivity.webMicPermissionRequests);
+            result.put("lastWebMicPermissionResources", in.karaokeparty.app.MainActivity.lastWebMicPermissionResources);
+            result.put("lastWebMicPermissionDecision", in.karaokeparty.app.MainActivity.lastWebMicPermissionDecision);
+            result.put("packageName", context.getPackageName());
+            result.put("versionName", packageInfo.versionName == null ? "unknown" : packageInfo.versionName);
+            result.put("versionCode", packageInfo.versionCode);
+            result.put("manufacturer", android.os.Build.MANUFACTURER);
+            result.put("model", android.os.Build.MODEL);
+            result.put("device", android.os.Build.DEVICE);
+            result.put("androidRelease", android.os.Build.VERSION.RELEASE);
+            result.put("sdkInt", android.os.Build.VERSION.SDK_INT);
+            result.put("buildFingerprint", android.os.Build.FINGERPRINT);
+            result.put("recordAudioGranted",
+                androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED);
+            result.put("pluginPermissionState", String.valueOf(getPermissionState(MIC_ALIAS)));
+            result.put("captureRunning", running);
+            result.put("activeAudioSource", activeSource);
+            result.put("captureRate", captureRate);
+            result.put("readerThreadAlive", readerThread != null && readerThread.isAlive());
+            result.put("readerThreadName", readerThread == null ? "none" : readerThread.getName());
+            result.put("audioRecordPresent", recorder != null);
+            result.put("audioRecordState", recorder == null ? "none" : recorder.getState());
+            result.put("audioRecordRecordingState", recorder == null ? "none" : recorder.getRecordingState());
+            result.put("audioManagerPresent", am != null);
+            if (am != null) {
+                result.put("audioMode", am.getMode());
+                result.put("microphoneMute", am.isMicrophoneMute());
+                result.put("musicActive", am.isMusicActive());
+                result.put("speakerphoneOn", am.isSpeakerphoneOn());
+                result.put("bluetoothScoOn", am.isBluetoothScoOn());
+                result.put("unprocessedSupported", unprocessedSupported());
+                final StringBuilder inputs = new StringBuilder();
+                for (AudioDeviceInfo device : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                    if (inputs.length() > 0) inputs.append(" | ");
+                    inputs.append("id=").append(device.getId())
+                        .append(",type=").append(device.getType())
+                        .append(",source=").append(device.isSource())
+                        .append(",sink=").append(device.isSink())
+                        .append(",name=").append(device.getProductName());
+                }
+                final StringBuilder outputs = new StringBuilder();
+                for (AudioDeviceInfo device : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    if (outputs.length() > 0) outputs.append(" | ");
+                    outputs.append("id=").append(device.getId())
+                        .append(",type=").append(device.getType())
+                        .append(",source=").append(device.isSource())
+                        .append(",sink=").append(device.isSink())
+                        .append(",name=").append(device.getProductName());
+                }
+                result.put("inputDevices", inputs.length() == 0 ? "none" : inputs.toString());
+                result.put("outputDevices", outputs.length() == 0 ? "none" : outputs.toString());
+                result.put("audioManagerInputs", describeInputs());
+            }
+            result.put("minBuffer16k", AudioRecord.getMinBufferSize(
+                MicFrames.TARGET_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
+            result.put("minBuffer48k", AudioRecord.getMinBufferSize(
+                MicFrames.FALLBACK_CAPTURE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
+            result.put("webViewUrl", getBridge() != null && getBridge().getWebView() != null
+                ? String.valueOf(getBridge().getWebView().getUrl()) : "unavailable");
+            result.put("elapsedMs", SystemClock.elapsedRealtime() - startedAt);
+            notifyProbeTrace("diagnostics-completed", startedAt, "Read-only Android runtime inventory returned.");
+            call.resolve(result);
+        } catch (Exception error) {
+            Log.e(TAG, "Native diagnostics failed", error);
+            notifyProbeTrace("diagnostics-failed", startedAt, error.getClass().getSimpleName() + ": " + error.getMessage());
+            call.reject("Native diagnostics failed: " + error.getMessage(), error);
+        }
+    }
+
     @PluginMethod
     public void isAvailable(PluginCall call) {
         final long startedAt = SystemClock.elapsedRealtime();
@@ -248,6 +335,9 @@ public class KaraokeMicPlugin extends Plugin {
 
     @PluginMethod
     public void start(PluginCall call) {
+        final long startedAt = SystemClock.elapsedRealtime();
+        Log.i(TAG, "start requested; permission=" + getPermissionState(MIC_ALIAS));
+        notifyProbeTrace("start-requested", startedAt, "Native capture start() entered.");
         if (getPermissionState(MIC_ALIAS) != com.getcapacitor.PermissionState.GRANTED) {
             // MainActivity asks for RECORD_AUDIO at launch, so this is the
             // unusual path: permission revoked from Settings mid-session.
@@ -268,6 +358,8 @@ public class KaraokeMicPlugin extends Plugin {
     }
 
     private synchronized void beginCapture(PluginCall call) {
+        final long startedAt = SystemClock.elapsedRealtime();
+        notifyProbeTrace("begin-capture", startedAt, "beginCapture entered; checking input and recorder.");
         if (running) {
             // Idempotent: the page may start a second song without stopping
             // the first cleanly, and a second AudioRecord on the same device
@@ -285,7 +377,9 @@ public class KaraokeMicPlugin extends Plugin {
         }
 
         try {
+            notifyProbeTrace("audio-record-opening", startedAt, "Trying AudioRecord sources and supported sample rates.");
             recorder = openRecorder();
+            notifyProbeTrace("audio-record-opened", startedAt, "openRecorder returned " + (recorder == null ? "null" : "state=" + recorder.getState()) + "; source=" + activeSource + "; rate=" + captureRate);
         } catch (Exception e) {
             Log.e(TAG, "Could not open the microphone", e);
             call.reject("Could not open the microphone: " + e.getMessage());
@@ -301,6 +395,7 @@ public class KaraokeMicPlugin extends Plugin {
         running = true;
         try {
             recorder.startRecording();
+            notifyProbeTrace("recording-started", startedAt, "AudioRecord.startRecording() returned; recordingState=" + recorder.getRecordingState());
         } catch (Exception e) {
             running = false;
             releaseRecorder();
@@ -314,6 +409,7 @@ public class KaraokeMicPlugin extends Plugin {
         // and this thread does nothing but read, filter and hand off.
         readerThread.setPriority(Thread.MAX_PRIORITY);
         readerThread.start();
+        notifyProbeTrace("reader-thread-started", startedAt, "KaraokeMicReader thread started.");
 
         Log.i(TAG, "Capture started: source=" + activeSource + " rate=" + captureRate);
         call.resolve(describeCapture());
@@ -641,15 +737,21 @@ public class KaraokeMicPlugin extends Plugin {
 
         int hopFill = 0;
         long sequence = 0;
+        boolean firstReadLogged = false;
 
         while (running) {
             final int read = recorder.read(input, 0, input.length);
             if (read <= 0) {
                 if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_DEAD_OBJECT) {
                     Log.w(TAG, "Read failed (" + read + "); ending capture");
+                    notifyProbeTrace("audio-read-failed", SystemClock.elapsedRealtime(), "AudioRecord.read returned " + read);
                     break;
                 }
                 continue;
+            }
+            if (!firstReadLogged) {
+                firstReadLogged = true;
+                notifyProbeTrace("first-audio-read", SystemClock.elapsedRealtime(), "AudioRecord delivered first " + read + " samples.");
             }
 
             // PA receives the unfiltered microphone block before scoring's
@@ -676,6 +778,7 @@ public class KaraokeMicPlugin extends Plugin {
         }
 
         Log.i(TAG, "Reader thread finished after " + sequence + " frames");
+        notifyProbeTrace("reader-thread-finished", SystemClock.elapsedRealtime(), "Reader thread exited after " + sequence + " frames.");
     }
 
     private static int copyInto(short[] src, int count, short[] dest) {
@@ -692,6 +795,7 @@ public class KaraokeMicPlugin extends Plugin {
         // notifyListeners marshals onto the bridge itself, so calling it from
         // the reader thread is safe and keeps the audio path off the main
         // thread, where a dropped frame would be a dropped score.
+        if (sequence == 0) notifyProbeTrace("first-pcm-frame-emitted", SystemClock.elapsedRealtime(), "First PCM frame emitted to Capacitor listeners.");
         notifyListeners("frame", event);
     }
 }

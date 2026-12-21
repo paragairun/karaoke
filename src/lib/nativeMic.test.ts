@@ -103,6 +103,7 @@ beforeEach(() => {
   removeSpy = vi.fn().mockResolvedValue(undefined);
   fakePlugin = {
     ping: vi.fn().mockResolvedValue({ pong: true, plugin: 'KaraokeMic', version: 1 }),
+    diagnostics: vi.fn().mockResolvedValue({ manufacturer: 'test', sdkInt: 35, recordAudioGranted: true }),
     isAvailable: vi.fn().mockResolvedValue({ available: true, sampleRate: 16000, hopSamples: 512, unprocessedSupported: true }),
     start: vi.fn().mockResolvedValue({ source: 'unprocessed', captureRate: 16000, sampleRate: 16000, hopSamples: 512 }),
     stop: vi.fn().mockResolvedValue(undefined),
@@ -130,7 +131,9 @@ describe('probeNativeMic', () => {
 
     await expect(probing).resolves.toMatchObject({ sampleRate: 16000 });
     expect(fakePlugin.ping).toHaveBeenCalledTimes(1);
-    expect(fakePlugin.ping.mock.invocationCallOrder[0]).toBeLessThan(fakePlugin.isAvailable.mock.invocationCallOrder[0]);
+    expect(fakePlugin.diagnostics).toHaveBeenCalledTimes(1);
+    expect(fakePlugin.diagnostics.mock.invocationCallOrder[0]).toBeLessThan(fakePlugin.isAvailable.mock.invocationCallOrder[0]);
+    expect(fakePlugin.ping.mock.invocationCallOrder[0]).toBeLessThan(fakePlugin.diagnostics.mock.invocationCallOrder[0]);
     expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
   });
 
