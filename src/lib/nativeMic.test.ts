@@ -103,6 +103,7 @@ beforeEach(() => {
   removeSpy = vi.fn().mockResolvedValue(undefined);
   fakePlugin = {
     ping: vi.fn().mockResolvedValue({ pong: true, plugin: 'KaraokeMic', version: 1 }),
+    diagnostics: vi.fn().mockResolvedValue({ manufacturer: 'test', sdkInt: 35, recordAudioGranted: true }),
     isAvailable: vi.fn().mockResolvedValue({ available: true, sampleRate: 16000, hopSamples: 512, unprocessedSupported: true }),
     start: vi.fn().mockResolvedValue({ source: 'unprocessed', captureRate: 16000, sampleRate: 16000, hopSamples: 512 }),
     stop: vi.fn().mockResolvedValue(undefined),
