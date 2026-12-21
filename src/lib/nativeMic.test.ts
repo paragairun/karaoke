@@ -131,7 +131,9 @@ describe('probeNativeMic', () => {
 
     await expect(probing).resolves.toMatchObject({ sampleRate: 16000 });
     expect(fakePlugin.ping).toHaveBeenCalledTimes(1);
-    expect(fakePlugin.ping.mock.invocationCallOrder[0]).toBeLessThan(fakePlugin.isAvailable.mock.invocationCallOrder[0]);
+    expect(fakePlugin.diagnostics).toHaveBeenCalledTimes(1);
+    expect(fakePlugin.diagnostics.mock.invocationCallOrder[0]).toBeLessThan(fakePlugin.isAvailable.mock.invocationCallOrder[0]);
+    expect(fakePlugin.ping.mock.invocationCallOrder[0]).toBeLessThan(fakePlugin.diagnostics.mock.invocationCallOrder[0]);
     expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
   });
 
