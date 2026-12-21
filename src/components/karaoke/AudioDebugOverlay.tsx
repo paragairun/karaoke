@@ -62,7 +62,7 @@ export function AudioDebugOverlay({ debug }: { debug: Debug }) {
       `--- web runtime ---`,
       ...Object.entries(debug.nativeStartup.runtime).map(([key, value]) => key.padEnd(24) + value),
       `--- native runtime ---`,
-      ...Object.entries(debug.nativeStartup.nativeRuntime).map(([key, value]) => key.padEnd(24) + value),
+      ...Object.entries(debug.nativeStartup.nativeRuntime).map(([key, value]) => key.padEnd(24) + String(value)),
       `--- diagnostic timeline ---`,
       ...debug.nativeStartup.events,
       `--- native startup ---`,
