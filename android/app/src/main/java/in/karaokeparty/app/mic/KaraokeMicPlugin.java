@@ -321,6 +321,9 @@ public class KaraokeMicPlugin extends Plugin {
 
     @PluginMethod
     public void start(PluginCall call) {
+        final long startedAt = SystemClock.elapsedRealtime();
+        Log.i(TAG, "start requested; permission=" + getPermissionState(MIC_ALIAS));
+        notifyProbeTrace("start-requested", startedAt, "Native capture start() entered.");
         if (getPermissionState(MIC_ALIAS) != com.getcapacitor.PermissionState.GRANTED) {
             // MainActivity asks for RECORD_AUDIO at launch, so this is the
             // unusual path: permission revoked from Settings mid-session.
@@ -341,6 +344,8 @@ public class KaraokeMicPlugin extends Plugin {
     }
 
     private synchronized void beginCapture(PluginCall call) {
+        final long startedAt = SystemClock.elapsedRealtime();
+        notifyProbeTrace("begin-capture", startedAt, "beginCapture entered; checking input and recorder.");
         if (running) {
             // Idempotent: the page may start a second song without stopping
             // the first cleanly, and a second AudioRecord on the same device
@@ -358,7 +363,9 @@ public class KaraokeMicPlugin extends Plugin {
         }
 
         try {
+            notifyProbeTrace("audio-record-opening", startedAt, "Trying AudioRecord sources and supported sample rates.");
             recorder = openRecorder();
+            notifyProbeTrace("audio-record-opened", startedAt, "openRecorder returned " + (recorder == null ? "null" : "state=" + recorder.getState()) + "; source=" + activeSource + "; rate=" + captureRate);
         } catch (Exception e) {
             Log.e(TAG, "Could not open the microphone", e);
             call.reject("Could not open the microphone: " + e.getMessage());
@@ -374,6 +381,7 @@ public class KaraokeMicPlugin extends Plugin {
         running = true;
         try {
             recorder.startRecording();
+            notifyProbeTrace("recording-started", startedAt, "AudioRecord.startRecording() returned; recordingState=" + recorder.getRecordingState());
         } catch (Exception e) {
             running = false;
             releaseRecorder();
@@ -387,6 +395,7 @@ public class KaraokeMicPlugin extends Plugin {
         // and this thread does nothing but read, filter and hand off.
         readerThread.setPriority(Thread.MAX_PRIORITY);
         readerThread.start();
+        notifyProbeTrace("reader-thread-started", startedAt, "KaraokeMicReader thread started.");
 
         Log.i(TAG, "Capture started: source=" + activeSource + " rate=" + captureRate);
         call.resolve(describeCapture());
@@ -714,15 +723,21 @@ public class KaraokeMicPlugin extends Plugin {
 
         int hopFill = 0;
         long sequence = 0;
+        boolean firstReadLogged = false;
 
         while (running) {
             final int read = recorder.read(input, 0, input.length);
             if (read <= 0) {
                 if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_DEAD_OBJECT) {
                     Log.w(TAG, "Read failed (" + read + "); ending capture");
+                    notifyProbeTrace("audio-read-failed", SystemClock.elapsedRealtime(), "AudioRecord.read returned " + read);
                     break;
                 }
                 continue;
+            }
+            if (!firstReadLogged) {
+                firstReadLogged = true;
+                notifyProbeTrace("first-audio-read", SystemClock.elapsedRealtime(), "AudioRecord delivered first " + read + " samples.");
             }
 
             // PA receives the unfiltered microphone block before scoring's
@@ -749,6 +764,7 @@ public class KaraokeMicPlugin extends Plugin {
         }
 
         Log.i(TAG, "Reader thread finished after " + sequence + " frames");
+        notifyProbeTrace("reader-thread-finished", SystemClock.elapsedRealtime(), "Reader thread exited after " + sequence + " frames.");
     }
 
     private static int copyInto(short[] src, int count, short[] dest) {
@@ -765,6 +781,7 @@ public class KaraokeMicPlugin extends Plugin {
         // notifyListeners marshals onto the bridge itself, so calling it from
         // the reader thread is safe and keeps the audio path off the main
         // thread, where a dropped frame would be a dropped score.
+        if (sequence == 0) notifyProbeTrace("first-pcm-frame-emitted", SystemClock.elapsedRealtime(), "First PCM frame emitted to Capacitor listeners.");
         notifyListeners("frame", event);
     }
 }
