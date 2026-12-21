@@ -710,6 +710,7 @@ export function __resetNativeMicForTest(): void {
   plugin = null;
   pluginLoadInFlight = null;
   listener = null;
+  nativeTraceListener = null;
   probeInFlight = null;
   nativeStartInFlight = null;
   nativeStopInFlight = null;
@@ -719,5 +720,7 @@ export function __resetNativeMicForTest(): void {
     updatedAt: Date.now(), frames: 0, lastFrameLevel: null, lastFrameAt: null,
     info: null, available: null, error: null,
     probeId: null, elapsedMs: null, nativeTrace: null,
+    runtime: collectWebRuntimeDiagnostics(), nativeRuntime: {},
+    events: ['test-reset @ ' + new Date().toISOString() + ' | ' + NATIVE_MIC_DIAGNOSTIC_BUILD],
   };
 }
