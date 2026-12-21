@@ -206,8 +206,10 @@ public class KaraokeMicPlugin extends Plugin {
                 MicFrames.TARGET_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
             result.put("minBuffer48k", AudioRecord.getMinBufferSize(
                 MicFrames.FALLBACK_CAPTURE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
-            result.put("webViewUrl", getBridge() != null && getBridge().getWebView() != null
-                ? String.valueOf(getBridge().getWebView().getUrl()) : "unavailable");
+            // Plugin methods run on CapacitorPlugins, not Android's main thread.
+            // WebView access here throws a Looper affinity exception; omit the
+            // URL rather than touching the WebView from the plugin thread.
+            result.put("webViewUrl", "not queried (WebView main-thread only)");
             result.put("elapsedMs", SystemClock.elapsedRealtime() - startedAt);
             notifyProbeTrace("diagnostics-completed", startedAt, "Read-only Android runtime inventory returned.");
             call.resolve(result);

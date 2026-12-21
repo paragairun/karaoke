@@ -5,6 +5,9 @@ import {
   decodePcmFrame,
   probeNativeMic,
   startNativeMic,
+  startNativeLivePA,
+  stopNativeLivePA,
+  setNativeLivePAVolume,
   stopNativeMic,
   ANALYSIS_GAIN,
   __resetNativeMicForTest,
@@ -107,6 +110,9 @@ beforeEach(() => {
     isAvailable: vi.fn().mockResolvedValue({ available: true, sampleRate: 16000, hopSamples: 512, unprocessedSupported: true }),
     start: vi.fn().mockResolvedValue({ source: 'unprocessed', captureRate: 16000, sampleRate: 16000, hopSamples: 512 }),
     stop: vi.fn().mockResolvedValue(undefined),
+    startLivePA: vi.fn().mockResolvedValue({ enabled: true, sampleRate: 16000 }),
+    stopLivePA: vi.fn().mockResolvedValue({ enabled: false, sampleRate: 16000 }),
+    setLivePAVolume: vi.fn().mockResolvedValue({ volume: 0.5 }),
     addListener: vi.fn(async (event: string, handler: never) => {
       if (event === 'frame') frameHandlers.push(handler as never);
       return { remove: removeSpy };
@@ -222,6 +228,45 @@ describe('probeNativeMic', () => {
 // ─── Capture ──────────────────────────────────────────────────────────────────
 
 describe('startNativeMic', () => {
+  it('does not await the Capacitor proxy between availability and AudioRecord startup', async () => {
+    let thenReads = 0;
+    fakePlugin = new Proxy(fakePlugin, {
+      get(target, property, receiver) {
+        if (property === 'then') {
+          thenReads++;
+          return (resolve: (value: unknown) => void) => resolve(undefined);
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+
+    await expect(startNativeMic(() => {})).resolves.toMatchObject({ source: 'unprocessed' });
+    expect(thenReads).toBe(0);
+    expect(fakePlugin.addListener).toHaveBeenCalledWith('frame', expect.any(Function));
+    expect(fakePlugin.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not await the Capacitor proxy in any Live PA operation', async () => {
+    let thenReads = 0;
+    fakePlugin = new Proxy(fakePlugin, {
+      get(target, property, receiver) {
+        if (property === 'then') {
+          thenReads++;
+          return (resolve: (value: unknown) => void) => resolve(undefined);
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+
+    await expect(startNativeLivePA()).resolves.toMatchObject({ enabled: true });
+    await expect(stopNativeLivePA()).resolves.toBeUndefined();
+    await expect(setNativeLivePAVolume(0.5)).resolves.toBeUndefined();
+    expect(thenReads).toBe(0);
+    expect(fakePlugin.startLivePA).toHaveBeenCalledTimes(1);
+    expect(fakePlugin.stopLivePA).toHaveBeenCalledTimes(1);
+    expect(fakePlugin.setLivePAVolume).toHaveBeenCalledWith({ volume: 0.5 });
+  });
+
   it('delivers decoded frames with the level already scaled', async () => {
     const frames: unknown[] = [];
     const info = await startNativeMic(f => frames.push(f));

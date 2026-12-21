@@ -461,7 +461,7 @@ async function startNativeMicOnce(
     return null;
   }
 
-  const p = await loadPlugin();
+  const p = loadPlugin();
   assertNativeMicStartupCurrent(lifecycleGeneration);
   if (!p) return null;
 
@@ -545,21 +545,21 @@ async function startNativeMicOnce(
 
 /** Starts the native PA output branch; requires an active native mic capture. */
 export async function startNativeLivePA(): Promise<{ enabled: boolean; sampleRate: number }> {
-  const p = await loadPlugin();
+  const p = loadPlugin();
   if (!p) throw new Error('Native microphone/Live PA is not available in this app build');
   return p.startLivePA();
 }
 
 /** Stops PA output only. Microphone capture and scoring continue. */
 export async function stopNativeLivePA(): Promise<void> {
-  const p = await loadPlugin();
+  const p = loadPlugin();
   if (!p) return;
   await p.stopLivePA();
 }
 
 /** Sets the independent PA output gain (0..1). */
 export async function setNativeLivePAVolume(volume: number): Promise<void> {
-  const p = await loadPlugin();
+  const p = loadPlugin();
   if (!p) throw new Error('Native Live PA is not available in this app build');
   await p.setLivePAVolume({ volume: Math.max(0, Math.min(1, volume)) });
 }
