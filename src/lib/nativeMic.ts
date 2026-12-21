@@ -116,7 +116,7 @@ export function decodePcmFrame(base64: string, gain = ANALYSIS_GAIN): Float32Arr
 
 interface KaraokeMicPlugin {
   ping(): Promise<{ pong: boolean; plugin: string; version: number }>;
-  diagnostics(): Promise<Record<string, string>>;
+  diagnostics(): Promise<Record<string, string | number | boolean>>;
   isAvailable(): Promise<NativeMicInfo & { available: boolean }>;
   start(): Promise<NativeMicInfo>;
   stop(): Promise<void>;
@@ -157,7 +157,7 @@ export interface NativeMicDiagnostics {
   elapsedMs: number | null;
   nativeTrace: string | null;
   runtime: Record<string, string>;
-  nativeRuntime: Record<string, string>;
+  nativeRuntime: Record<string, string | number | boolean>;
   events: string[];
 }
 
@@ -253,7 +253,9 @@ function loadPlugin(): Promise<KaraokeMicPlugin | null> {
   try {
     updateNativeMicDiagnostics({ stage: 'checking Capacitor platform', detail: 'Calling Capacitor.isNativePlatform().' });
     const nativePlatform = Capacitor.isNativePlatform();
-    updateNativeMicDiagnostics({ stage: 'Capacitor platform checked', detail: 'isNativePlatform=' + nativePlatform + '; getPlatform=' + Capacitor.getPlatform() + '; elapsed=' + (performance.now() - loadStarted).toFixed(1) + 'ms' });
+    let capacitorPlatform = 'unavailable';
+    try { capacitorPlatform = typeof Capacitor.getPlatform === 'function' ? Capacitor.getPlatform() : 'not-exposed'; } catch (platformError) { capacitorPlatform = 'error: ' + String(platformError); }
+    updateNativeMicDiagnostics({ stage: 'Capacitor platform checked', detail: 'isNativePlatform=' + nativePlatform + '; getPlatform=' + capacitorPlatform + '; elapsed=' + (performance.now() - loadStarted).toFixed(1) + 'ms' });
     if (!nativePlatform) {
       updateNativeMicDiagnostics({
         stage: 'not a native platform',
@@ -340,13 +342,17 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
         nativeTrace: 'ping=ok; plugin=' + ping.plugin + '; version=' + ping.version,
       });
       mark('requesting native runtime diagnostics', 'Ping proved Java dispatch. Collecting Android version, permission, audio service and device inventory.');
-      try {
-        const nativeRuntime = await withNativeMicTimeout('native runtime diagnostics', Promise.resolve().then(() => p.diagnostics()), 5000);
-        updateNativeMicDiagnostics({ nativeRuntime });
-        console.info('[nativeMic] native runtime diagnostics', nativeRuntime);
-        mark('native runtime diagnostics received', 'Android diagnostic snapshot received (' + Object.keys(nativeRuntime).length + ' fields).');
-      } catch (diagnosticError) {
-        mark('native runtime diagnostics failed', 'Ping worked, but native diagnostics() failed: ' + String(diagnosticError));
+      if (typeof p.diagnostics === 'function') {
+        try {
+          const nativeRuntime = await withNativeMicTimeout('native runtime diagnostics', Promise.resolve().then(() => p.diagnostics!()), 5000);
+          updateNativeMicDiagnostics({ nativeRuntime });
+          console.info('[nativeMic] native runtime diagnostics', nativeRuntime);
+          mark('native runtime diagnostics received', 'Android diagnostic snapshot received (' + Object.keys(nativeRuntime).length + ' fields).');
+        } catch (diagnosticError) {
+          mark('native runtime diagnostics failed', 'Ping worked, but native diagnostics() failed: ' + String(diagnosticError));
+        }
+      } else {
+        mark('native runtime diagnostics unsupported', 'This APK exposes ping() but not diagnostics(); rebuild the APK with the matching native source.');
       }
       mark('dispatching isAvailable', 'Ping succeeded. Calling the native KaraokeMic.isAvailable() bridge method.');
       console.info('[nativeMic] dispatching isAvailable', { probeId });
