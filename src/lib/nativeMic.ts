@@ -184,9 +184,9 @@ function collectWebRuntimeDiagnostics(): Record<string, string> {
     userAgent: navigator.userAgent,
     platform: navigator.platform || '-',
     language: navigator.language || '-',
-    capacitorObject: String(!!cap),
-    capacitorPlatform: (() => { try { return cap?.getPlatform?.() ?? 'unavailable'; } catch (e) { return 'error: ' + String(e); } })(),
-    capacitorNative: (() => { try { return String(cap?.isNativePlatform?.() ?? 'unavailable'); } catch (e) { return 'error: ' + String(e); } })(),
+    capacitorObject: String(!!Capacitor),
+    capacitorPlatform: (() => { try { return typeof Capacitor.getPlatform === 'function' ? Capacitor.getPlatform() : (cap?.getPlatform?.() ?? 'unavailable'); } catch (e) { return 'error: ' + String(e); } })(),
+    capacitorNative: (() => { try { return String(Capacitor.isNativePlatform()); } catch (e) { try { return String(cap?.isNativePlatform?.() ?? 'unavailable'); } catch (nested) { return 'error: ' + String(nested); } } })(),
     capacitorPluginsObject: String(!!cap?.Plugins),
     nativeBridgeGlobals: bridgeKeys.join(',') || '-',
     mediaDevices: String(!!navigator.mediaDevices),
@@ -333,13 +333,13 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
         try {
           const permission = await navigator.permissions.query({ name: 'microphone' as PermissionName });
           mark('web microphone permission queried', 'WebView Permissions API state=' + permission.state + '.');
-          nativeMicDiagnostics.runtime = { ...nativeMicDiagnostics.runtime, webMicPermission: permission.state };
+          updateNativeMicDiagnostics({ runtime: { ...nativeMicDiagnostics.runtime, webMicPermission: permission.state } });
         } catch (permissionError) {
           mark('web microphone permission query unavailable', String(permissionError));
-          nativeMicDiagnostics.runtime = { ...nativeMicDiagnostics.runtime, webMicPermission: 'query failed: ' + String(permissionError) };
+          updateNativeMicDiagnostics({ runtime: { ...nativeMicDiagnostics.runtime, webMicPermission: 'query failed: ' + String(permissionError) } });
         }
       } else {
-        nativeMicDiagnostics.runtime = { ...nativeMicDiagnostics.runtime, webMicPermission: 'Permissions API unavailable' };
+        updateNativeMicDiagnostics({ runtime: { ...nativeMicDiagnostics.runtime, webMicPermission: 'Permissions API unavailable' } });
       }
       const p = await withNativeMicTimeout('plugin load', loadPlugin(), 8000);
       if (!p) {
