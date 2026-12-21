@@ -131,7 +131,6 @@ interface KaraokeMicPlugin {
 }
 
 let plugin: KaraokeMicPlugin | null = null;
-let pluginLoadInFlight: Promise<KaraokeMicPlugin | null> | null = null;
 let listener: { remove: () => Promise<void> } | null = null;
 let nativeTraceListener: { remove: () => Promise<void> } | null = null;
 
@@ -259,13 +258,11 @@ function withNativeMicTimeout<T>(stage: string, operation: Promise<T>, timeoutMs
   ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
 }
 
-function loadPlugin(): Promise<KaraokeMicPlugin | null> {
-  if (plugin) return Promise.resolve(plugin);
-  if (pluginLoadInFlight) return pluginLoadInFlight;
+function loadPlugin(): KaraokeMicPlugin | null {
+  if (plugin) return plugin;
 
   const loadStarted = performance.now();
   updateNativeMicDiagnostics({ stage: 'loading Capacitor plugin', detail: 'Resolving the native KaraokeMic bridge; diagnostic build=' + NATIVE_MIC_DIAGNOSTIC_BUILD });
-  let loaded: KaraokeMicPlugin | null = null;
   try {
     updateNativeMicDiagnostics({ stage: 'checking Capacitor platform', detail: 'Calling Capacitor.isNativePlatform().' });
     const nativePlatform = Capacitor.isNativePlatform();
@@ -278,14 +275,18 @@ function loadPlugin(): Promise<KaraokeMicPlugin | null> {
         detail: 'Capacitor reports this page is not running in a native app.',
         available: false,
       });
-      return Promise.resolve(null);
+      return null;
     }
-    // Registration is lazy; the shared availability probe below verifies
-    // that the installed APK actually implements the native methods.
+    // registerPlugin() returns a Proxy. Capacitor's proxy exposes arbitrary
+    // property names as plugin methods, including "then". Returning it from
+    // Promise.resolve()/an async function makes Promise resolution treat it as
+    // a thenable and dispatch a nonexistent native then() call, which hangs.
+    // Keep plugin registration synchronous and never put the proxy itself on
+    // a Promise resolution path.
     updateNativeMicDiagnostics({ stage: 'registering plugin proxy', detail: 'Calling registerPlugin<KaraokeMicPlugin>("KaraokeMic").' });
-    loaded = registerPlugin<KaraokeMicPlugin>('KaraokeMic');
-    plugin = loaded;
+    plugin = registerPlugin<KaraokeMicPlugin>('KaraokeMic');
     updateNativeMicDiagnostics({ stage: 'plugin registered', detail: 'JS proxy registered synchronously in ' + (performance.now() - loadStarted).toFixed(1) + 'ms.' });
+    return plugin;
   } catch (error) {
     updateNativeMicDiagnostics({
       stage: 'plugin load failed',
@@ -293,14 +294,8 @@ function loadPlugin(): Promise<KaraokeMicPlugin | null> {
       available: false,
       error: String(error),
     });
-    return Promise.resolve(null);
+    return null;
   }
-
-  const loading = Promise.resolve(loaded);
-  pluginLoadInFlight = loading;
-  return loading.finally(() => {
-    if (pluginLoadInFlight === loading) pluginLoadInFlight = null;
-  });
 }
 
 /**
@@ -329,7 +324,7 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
       runtime: collectWebRuntimeDiagnostics(),
     });
     try {
-      const p = await withNativeMicTimeout('plugin load', loadPlugin(), 8000);
+      const p = loadPlugin();
       if (!p) {
         if (nativeMicDiagnostics.stage !== 'plugin load failed') {
           mark('plugin unavailable', 'No native KaraokeMic plugin was registered.', { available: false, info: null });
@@ -708,7 +703,6 @@ export class FrameWindow {
 /** Test seam: forgets the cached capability probe. */
 export function __resetNativeMicForTest(): void {
   plugin = null;
-  pluginLoadInFlight = null;
   listener = null;
   nativeTraceListener = null;
   probeInFlight = null;

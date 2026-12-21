@@ -137,6 +137,23 @@ describe('probeNativeMic', () => {
     expect(fakePlugin.isAvailable).toHaveBeenCalledTimes(1);
   });
 
+  it('does not assimilate the Capacitor plugin proxy as a Promise thenable', async () => {
+    let thenReads = 0;
+    fakePlugin = new Proxy(fakePlugin, {
+      get(target, property, receiver) {
+        if (property === 'then') {
+          thenReads++;
+          return vi.fn();
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+
+    await expect(probeNativeMic()).resolves.toMatchObject({ sampleRate: 16000 });
+    expect(thenReads).toBe(0);
+    expect(fakePlugin.ping).toHaveBeenCalledTimes(1);
+  });
+
   it('stops before availability when the installed APK does not implement ping', async () => {
     fakePlugin.ping.mockRejectedValue(new Error('not implemented'));
     expect(await probeNativeMic()).toBeNull();
