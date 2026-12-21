@@ -131,6 +131,79 @@ public class KaraokeMicPlugin extends Plugin {
         call.resolve(result);
     }
 
+    /**
+     * Read-only environment snapshot. This deliberately does not open AudioRecord,
+     * change audio routing, request permission, or start capture.
+     */
+    @PluginMethod
+    public void diagnostics(PluginCall call) {
+        final long startedAt = SystemClock.elapsedRealtime();
+        try {
+            final JSObject result = new JSObject();
+            final android.content.Context context = getContext();
+            final AudioManager am = (AudioManager) context.getSystemService(android.content.Context.AUDIO_SERVICE);
+            final android.content.pm.PackageInfo packageInfo =
+                context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            result.put("pluginClass", getClass().getName());
+            result.put("packageName", context.getPackageName());
+            result.put("versionName", packageInfo.versionName == null ? "unknown" : packageInfo.versionName);
+            result.put("versionCode", packageInfo.versionCode);
+            result.put("manufacturer", android.os.Build.MANUFACTURER);
+            result.put("model", android.os.Build.MODEL);
+            result.put("device", android.os.Build.DEVICE);
+            result.put("androidRelease", android.os.Build.VERSION.RELEASE);
+            result.put("sdkInt", android.os.Build.VERSION.SDK_INT);
+            result.put("buildFingerprint", android.os.Build.FINGERPRINT);
+            result.put("recordAudioGranted",
+                androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED);
+            result.put("pluginPermissionState", String.valueOf(getPermissionState(MIC_ALIAS)));
+            result.put("audioManagerPresent", am != null);
+            if (am != null) {
+                result.put("audioMode", am.getMode());
+                result.put("microphoneMute", am.isMicrophoneMute());
+                result.put("musicActive", am.isMusicActive());
+                result.put("speakerphoneOn", am.isSpeakerphoneOn());
+                result.put("bluetoothScoOn", am.isBluetoothScoOn());
+                result.put("unprocessedSupported", unprocessedSupported());
+                final StringBuilder inputs = new StringBuilder();
+                for (AudioDeviceInfo device : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                    if (inputs.length() > 0) inputs.append(" | ");
+                    inputs.append("id=").append(device.getId())
+                        .append(",type=").append(device.getType())
+                        .append(",source=").append(device.isSource())
+                        .append(",sink=").append(device.isSink())
+                        .append(",name=").append(device.getProductName());
+                }
+                final StringBuilder outputs = new StringBuilder();
+                for (AudioDeviceInfo device : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    if (outputs.length() > 0) outputs.append(" | ");
+                    outputs.append("id=").append(device.getId())
+                        .append(",type=").append(device.getType())
+                        .append(",source=").append(device.isSource())
+                        .append(",sink=").append(device.isSink())
+                        .append(",name=").append(device.getProductName());
+                }
+                result.put("inputDevices", inputs.length() == 0 ? "none" : inputs.toString());
+                result.put("outputDevices", outputs.length() == 0 ? "none" : outputs.toString());
+                result.put("audioManagerInputs", describeInputs());
+            }
+            result.put("minBuffer16k", AudioRecord.getMinBufferSize(
+                MicFrames.TARGET_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
+            result.put("minBuffer48k", AudioRecord.getMinBufferSize(
+                MicFrames.FALLBACK_CAPTURE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
+            result.put("webViewUrl", getBridge() != null && getBridge().getWebView() != null
+                ? String.valueOf(getBridge().getWebView().getUrl()) : "unavailable");
+            result.put("elapsedMs", SystemClock.elapsedRealtime() - startedAt);
+            notifyProbeTrace("diagnostics-completed", startedAt, "Read-only Android runtime inventory returned.");
+            call.resolve(result);
+        } catch (Exception error) {
+            Log.e(TAG, "Native diagnostics failed", error);
+            notifyProbeTrace("diagnostics-failed", startedAt, error.getClass().getSimpleName() + ": " + error.getMessage());
+            call.reject("Native diagnostics failed: " + error.getMessage(), error);
+        }
+    }
+
     @PluginMethod
     public void isAvailable(PluginCall call) {
         final long startedAt = SystemClock.elapsedRealtime();
