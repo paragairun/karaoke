@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// Hook-level test of the scoring window (lyrics started / vocal section /
-// playing). Real useVocalsComparison loop with mocked audio (audioHarness).
-// The mic is a quiet room until the singer sings a tone matching the
-// reference — the worst case for leakage is covered in silentSinger.test.
+// Hook-level tests of the scoring window and browser microphone path. The real
+// useVocalsComparison analysis loop runs against mocked Web Audio (audioHarness).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act } from 'react';
-import { installAudioMocks, setupHook, noise, tone, plus } from './audioHarness';
+import {
+  installAudioMocks, setupHook, noise, tone, plus, audioPermissionsMock,
+} from './audioHarness';
 
 vi.mock('@/lib/audioPermissions', async () => (await import('./audioHarness')).audioPermissionsMock);
 import { useVocalsComparison } from '@/hooks/useVocalsComparison';
@@ -14,6 +14,30 @@ const room = noise(0.005);
 const singing = plus(tone(220, 0.3), room); // in tune with the 220 Hz reference
 
 beforeEach(() => installAudioMocks());
+
+describe('useVocalsComparison browser scoring path', () => {
+  it('acquires the browser mic and scores live audio without opting into native capture', async () => {
+    const h = await setupHook(useVocalsComparison, { scoringEnabled: true });
+
+    // A normal web visit must use getUserMedia through requestMicrophone().
+    expect(audioPermissionsMock.requestMicrophone).toHaveBeenCalledTimes(1);
+    expect(audioPermissionsMock.createAudioContext).toHaveBeenCalledTimes(1);
+
+    // Learn the room noise, then feed an in-tune singer signal through the
+    // browser analyser and verify that the real scoring loop awards points.
+    await h.run(1, room);
+    await h.run(4, singing);
+
+    const metrics = h.get().metrics;
+    const snapshot = h.snap();
+    expect(metrics.nativeMic ?? null).toBeNull();
+    expect(metrics.volume).toBeGreaterThan(0.01);
+    expect(snapshot.refActiveFrames).toBeGreaterThan(0);
+    expect(snapshot.scoredFrames).toBeGreaterThan(0);
+    expect(snapshot.accuracy!).toBeGreaterThan(95);
+    expect(snapshot.total).toBeGreaterThan(0);
+  });
+});
 
 describe('useVocalsComparison scoring window', () => {
   it('scores NOTHING while scoringEnabled=false, even while singing in tune', async () => {
