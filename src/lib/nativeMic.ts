@@ -133,6 +133,7 @@ interface KaraokeMicPlugin {
 let plugin: KaraokeMicPlugin | null = null;
 let pluginLoadInFlight: Promise<KaraokeMicPlugin | null> | null = null;
 let listener: { remove: () => Promise<void> } | null = null;
+let nativeTraceListener: { remove: () => Promise<void> } | null = null;
 
 // These module-level values are the sole authority for native capability and
 // lifecycle coordination. React components subscribe to the diagnostic
@@ -192,6 +193,9 @@ function collectWebRuntimeDiagnostics(): Record<string, string> {
     getUserMedia: String(!!navigator.mediaDevices?.getUserMedia),
     audioContext: String(!!(window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)),
     permissionsApi: String(!!navigator.permissions?.query),
+    mediaSession: String(!!navigator.mediaSession),
+    webkitAudioContext: String(!!(window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext),
+    documentHasFocus: String(document.hasFocus()),
     serviceWorkerSupported: String('serviceWorker' in navigator),
     serviceWorkerController: String(!!navigator.serviceWorker?.controller),
     cacheStorage: String(!!window.caches),
@@ -207,6 +211,18 @@ let nativeMicDiagnostics: NativeMicDiagnostics = {
   events: ['module-init @ ' + new Date().toISOString() + ' | ' + NATIVE_MIC_DIAGNOSTIC_BUILD],
 };
 const nativeMicDiagnosticListeners = new Set<(value: NativeMicDiagnostics) => void>();
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('error', event => {
+    updateNativeMicDiagnostics({ events: [...nativeMicDiagnostics.events, new Date().toISOString() + ' | window.error | ' + event.message].slice(-100) });
+  });
+  window.addEventListener('unhandledrejection', event => {
+    updateNativeMicDiagnostics({ events: [...nativeMicDiagnostics.events, new Date().toISOString() + ' | unhandledrejection | ' + String(event.reason)].slice(-100) });
+  });
+  document.addEventListener('visibilitychange', () => {
+    updateNativeMicDiagnostics({ events: [...nativeMicDiagnostics.events, new Date().toISOString() + ' | visibility | ' + document.visibilityState].slice(-100) });
+  });
+}
 
 function updateNativeMicDiagnostics(patch: Partial<NativeMicDiagnostics>, notify = true) {
   const now = Date.now();
@@ -310,8 +326,21 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
     };
     mark('loading Capacitor plugin', 'Resolving the native KaraokeMic bridge; 8-second bound active.', {
       available: null, info: null, error: null, nativeTrace: 'Waiting for Java trace.',
+      runtime: collectWebRuntimeDiagnostics(),
     });
     try {
+      if (navigator.permissions?.query) {
+        try {
+          const permission = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+          mark('web microphone permission queried', 'WebView Permissions API state=' + permission.state + '.');
+          nativeMicDiagnostics.runtime = { ...nativeMicDiagnostics.runtime, webMicPermission: permission.state };
+        } catch (permissionError) {
+          mark('web microphone permission query unavailable', String(permissionError));
+          nativeMicDiagnostics.runtime = { ...nativeMicDiagnostics.runtime, webMicPermission: 'query failed: ' + String(permissionError) };
+        }
+      } else {
+        nativeMicDiagnostics.runtime = { ...nativeMicDiagnostics.runtime, webMicPermission: 'Permissions API unavailable' };
+      }
       const p = await withNativeMicTimeout('plugin load', loadPlugin(), 8000);
       if (!p) {
         if (nativeMicDiagnostics.stage !== 'plugin load failed') {
@@ -447,6 +476,20 @@ async function startNativeMicOnce(
   assertNativeMicStartupCurrent(lifecycleGeneration);
   updateNativeMicDiagnostics({ stage: 'previous capture stopped', detail: 'Previous capture stop completed.', info });
 
+  updateNativeMicDiagnostics({ stage: 'registering native trace listener', detail: 'Subscribing to Java-side lifecycle and AudioRecord events.', info });
+  try {
+    nativeTraceListener = await withNativeMicTimeout('persistent native trace listener registration',
+      p.addListener('probeTrace', event => {
+        updateNativeMicDiagnostics({
+          stage: 'native ' + event.phase,
+          detail: event.detail || 'Native lifecycle event received.',
+          nativeTrace: event.phase + '; nativeElapsed=' + event.elapsedMs + 'ms',
+        });
+      }), 4000);
+  } catch (traceError) {
+    updateNativeMicDiagnostics({ stage: 'native trace listener registration failed', detail: String(traceError), error: String(traceError) });
+  }
+
   updateNativeMicDiagnostics({ stage: 'registering frame listener', detail: 'Registering the native PCM frame event listener.', info });
   console.info('[nativeMic] stage: register frame listener');
   let firstFrameLogged = false;
@@ -474,7 +517,7 @@ async function startNativeMicOnce(
 
   try {
     assertNativeMicStartupCurrent(lifecycleGeneration);
-    updateNativeMicDiagnostics({ stage: 'starting AudioRecord', detail: 'Calling native KaraokeMic.start(); waiting for Android AudioRecord.', info });
+    updateNativeMicDiagnostics({ stage: 'dispatching AudioRecord start', detail: 'Calling native KaraokeMic.start(); waiting for Android AudioRecord.', info });
     console.info('[nativeMic] stage: AudioRecord start');
     const started = await withNativeMicTimeout('AudioRecord start', p.start());
     assertNativeMicStartupCurrent(lifecycleGeneration);
@@ -549,6 +592,15 @@ async function stopNativeMicInternal(): Promise<void> {
       await withNativeMicTimeout('AudioRecord shutdown', Promise.resolve().then(() => plugin!.stop()), NATIVE_MIC_STOP_STEP_TIMEOUT_MS);
     } catch (error) {
       console.warn('[nativeMic] AudioRecord shutdown did not finish:', error);
+    }
+  }
+  const trace = nativeTraceListener;
+  nativeTraceListener = null;
+  if (trace) {
+    try {
+      await withNativeMicTimeout('native trace listener removal', Promise.resolve().then(() => trace.remove()), NATIVE_MIC_STOP_STEP_TIMEOUT_MS);
+    } catch (error) {
+      console.warn('[nativeMic] native trace listener removal did not finish:', error);
     }
   }
 }
