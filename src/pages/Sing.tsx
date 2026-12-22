@@ -110,6 +110,7 @@ import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
 import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
+import { isLivePAOptIn } from "@/lib/livePAOptIn";
 import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, addNativeAudioErrorListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -438,10 +439,7 @@ const Sing = () => {
     };
   }, [toast]);
 
-  const livePAOptIn = useMemo(
-    () => new URLSearchParams(window.location.search).has('livePA'),
-    [],
-  );
+  const livePAOptIn = isLivePAOptIn(window.sessionStorage);
   const useNativeMic = useMemo(
     () => androidNativeAudio || new URLSearchParams(window.location.search).has('nativeMic') || livePAOptIn,
     [androidNativeAudio, livePAOptIn],
