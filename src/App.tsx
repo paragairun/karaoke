@@ -55,7 +55,7 @@ export function useNativeLaunchOptions() {
   return useContext(NativeLaunchContext);
 }
 
-function NativeLaunchProvider({ children }: { children: ReactNode }) {
+export function NativeLaunchProvider({ children }: { children: ReactNode }) {
   const [options] = useState<NativeLaunchOptions>(() => {
     const params = new URLSearchParams(window.location.search);
     return { livePAOptIn: params.has("livePA"), nativeMicOptIn: params.has("nativeMic") };
