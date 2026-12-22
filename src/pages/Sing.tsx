@@ -88,7 +88,6 @@ import { ArrowLeft, Play, Pause, Mic, MicOff, RotateCcw, Search, Check, Loader2,
 import { SeparationWaitScreen, type LoadingFeedback } from "@/components/SeparationWaitScreen";
 import { getSongAttempt, sendAttemptEvent, type SongAttempt } from "@/lib/songAttempts";
 import { VocalsIcon } from "@/components/icons/VocalsIcon";
-import { AudioDebugOverlay } from "@/components/karaoke/AudioDebugOverlay";
 import { supabase, SUPABASE_URL } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useVocalsComparison } from "@/hooks/useVocalsComparison";
@@ -103,12 +102,13 @@ import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from 
 import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
-import { setMediaSession, getAudioRoutingInfo, type AudioRoutingInfo } from "@/lib/audioPermissions";
+import { setMediaSession } from "@/lib/audioPermissions";
+
 import { holdAutoReload } from "@/lib/appVersion";
 import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
-import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume, getNativeMicDiagnostics, subscribeNativeMicDiagnostics, type NativeMicDiagnostics } from "@/lib/nativeMic";
+import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
 import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, addNativeAudioErrorListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
 
@@ -449,10 +449,10 @@ const Sing = () => {
 
   // Live PA is intentionally hidden unless explicitly opted into on a native
   // build with the matching plugin. The nativeMic module owns the one shared
-  // capability probe; this page only requests it and renders its snapshot.
+  // capability probe; this page only uses the result to gate the optional Live PA control.
   useEffect(() => {
     if (!livePAOptIn || !Capacitor.isNativePlatform()) return;
-    void probeNativeMic();
+    void probeNativeMic().then(info => setNativeMicAvailable(Boolean(info))).catch(() => setNativeMicAvailable(false));
   }, [livePAOptIn]);
 
   // OFF BY DEFAULT, and it stays that way until it has been confirmed on a
@@ -543,33 +543,7 @@ const Sing = () => {
     };
   }, [androidNativeAudio, stopAnalysis]);
 
-  // Temporarily expose the diagnostics panel in the Android app, where the
-  // native microphone path is mandatory. This is observational only: it does
-  // not change capture selection or startup behaviour.
-  // Keep diagnostics visible on every Android native-audio session. Do not
-  // depend on the livePA query surviving redirects from the configured
-  // server.url; microphone diagnosis must remain available even if that
-  // opt-in parameter is stripped by navigation or canonical URL handling.
-  const showAudioDebug = androidNativeAudio
-    || new URLSearchParams(window.location.search).get('debugAudio') === '1';
-  const [nativeMicDiagnostics, setNativeMicDiagnostics] = useState<NativeMicDiagnostics>(getNativeMicDiagnostics);
-  useEffect(() => {
-    if (!showAudioDebug && !livePAOptIn) return;
-    return subscribeNativeMicDiagnostics(setNativeMicDiagnostics);
-  }, [showAudioDebug, livePAOptIn]);
-
-  // Routing facts for the debug panel. Polled rather than computed once: the
-  // mic can be re-opened mid-session and device labels only appear after
-  // permission is granted.
-  const [routing, setRouting] = useState<AudioRoutingInfo | null>(null);
-  useEffect(() => {
-    if (!showAudioDebug) return;
-    let alive = true;
-    const read = () => { getAudioRoutingInfo().then(r => { if (alive) setRouting(r); }).catch(() => {}); };
-    read();
-    const id = setInterval(read, 2000);
-    return () => { alive = false; clearInterval(id); };
-  }, [showAudioDebug]);
+  const [nativeMicAvailable, setNativeMicAvailable] = useState(false);
   const isTestPlayerMode = new URLSearchParams(window.location.search).has('testPlayer');
 
   // ── Audio session type ──────────────────────────────────────────────────────
@@ -1728,22 +1702,6 @@ const Sing = () => {
       className={`${isDark ? 'dark' : ''} h-[100dvh] bg-background flex flex-col overflow-hidden`}
     >
 
-      {showAudioDebug && (
-        <AudioDebugOverlay debug={{
-          micActive: isMicActive, micError, volume: metrics.volume,
-          voiceDetected: metrics.isVoiceDetected, referenceActive: metrics.referenceActive,
-          voiceThreshold: metrics.debug?.voiceThreshold, noiseFloor: metrics.debug?.noiseFloor,
-          audioCtxState: metrics.debug?.audioCtxState,
-          userVolumeRmsFloat: metrics.debug?.userVolumeRmsFloat, userFreqEnergyDb: metrics.debug?.userFreqEnergyDb,
-          routing,
-          outputDelayMs: metrics.outputDelayMs,
-          // Only present when ?nativeMic=1 produced a native capture, so an
-          // absent block means the browser mic is in use.
-          nativeMic: metrics.nativeMic,
-          nativeStartup: nativeMicDiagnostics,
-        }} />
-      )}
-
       {/* ── Header ── */}
       <header data-sing-chrome="header" className="glass border-b border-border px-3 py-2 flex items-center gap-2 shrink-0">
         <Button variant="ghost" size="icon" onClick={() => handleBackAttempt(() => leaveSing())}>
@@ -2149,7 +2107,7 @@ const Sing = () => {
           </div>
         )}
 
-        {livePAOptIn && nativeMicDiagnostics.available === true && (
+        {livePAOptIn && nativeMicAvailable && (
           <div className="flex flex-col gap-2 max-w-4xl mx-auto mt-3">
             <div className="flex items-center justify-between gap-3">
               <Button
