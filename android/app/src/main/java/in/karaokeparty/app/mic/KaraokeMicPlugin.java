@@ -93,6 +93,8 @@ public class KaraokeMicPlugin extends Plugin {
     private AudioRecord recorder;
     private Thread readerThread;
     private volatile boolean running;
+    /** True only when Activity pause interrupted an active scoring capture. */
+    private volatile boolean resumeCaptureAfterPause;
     /** Which AudioRecord source actually opened, for the web side to report. */
     private String activeSource = "none";
     private int captureRate;
@@ -366,7 +368,7 @@ public class KaraokeMicPlugin extends Plugin {
             // Idempotent: the page may start a second song without stopping
             // the first cleanly, and a second AudioRecord on the same device
             // is how you end up recording silence.
-            call.resolve(describeCapture());
+            if (call != null) call.resolve(describeCapture());
             return;
         }
 
@@ -374,7 +376,8 @@ public class KaraokeMicPlugin extends Plugin {
             // Android TV with no accessible microphone. Opening AudioRecord
             // anyway would succeed and deliver silence, which reads to the
             // singer as "scoring is broken".
-            call.reject("This device has no microphone the app can use");
+            if (call != null) call.reject("This device has no microphone the app can use");
+            else notifyProbeTrace("capture-resume-failed", startedAt, "No usable microphone was available after Activity resume.");
             return;
         }
 
@@ -384,13 +387,15 @@ public class KaraokeMicPlugin extends Plugin {
             notifyProbeTrace("audio-record-opened", startedAt, "openRecorder returned " + (recorder == null ? "null" : "state=" + recorder.getState()) + "; source=" + activeSource + "; rate=" + captureRate);
         } catch (Exception e) {
             Log.e(TAG, "Could not open the microphone", e);
-            call.reject("Could not open the microphone: " + e.getMessage());
+            if (call != null) call.reject("Could not open the microphone: " + e.getMessage());
+            else notifyProbeTrace("capture-resume-failed", startedAt, "Could not reopen microphone after Activity resume: " + e.getMessage());
             return;
         }
 
         if (recorder == null || recorder.getState() != AudioRecord.STATE_INITIALIZED) {
             releaseRecorder();
-            call.reject("The microphone could not be initialised");
+            if (call != null) call.reject("The microphone could not be initialised");
+            else notifyProbeTrace("capture-resume-failed", startedAt, "AudioRecord was not initialized after Activity resume.");
             return;
         }
 
@@ -402,7 +407,8 @@ public class KaraokeMicPlugin extends Plugin {
             running = false;
             releaseRecorder();
             Log.e(TAG, "startRecording failed", e);
-            call.reject("The microphone could not be started: " + e.getMessage());
+            if (call != null) call.reject("The microphone could not be started: " + e.getMessage());
+            else notifyProbeTrace("capture-resume-failed", startedAt, "AudioRecord could not restart after Activity resume: " + e.getMessage());
             return;
         }
 
@@ -414,7 +420,8 @@ public class KaraokeMicPlugin extends Plugin {
         notifyProbeTrace("reader-thread-started", startedAt, "KaraokeMicReader thread started.");
 
         Log.i(TAG, "Capture started: source=" + activeSource + " rate=" + captureRate);
-        call.resolve(describeCapture());
+        if (call != null) call.resolve(describeCapture());
+        notifyProbeTrace("capture-started", startedAt, "Native microphone capture is running.");
     }
 
     private JSObject describeCapture() {
@@ -659,17 +666,42 @@ public class KaraokeMicPlugin extends Plugin {
     /** Capture stops with the app; a mic left open is a privacy problem. */
     @Override
     protected void handleOnDestroy() {
+        resumeCaptureAfterPause = false;
         stopCapture();
         super.handleOnDestroy();
     }
 
     @Override
     protected void handleOnPause() {
-        // Android may hand the microphone to another app in the background,
-        // which yields a stream of zeroes rather than an error. Releasing it
-        // is both honest and what keeps the recording indicator off.
+        // Remember intent before releasing AudioRecord. An explicit JS stop()
+        // while backgrounded clears this flag, so resume never resurrects a
+        // session the singer deliberately stopped.
+        resumeCaptureAfterPause = running;
+        if (resumeCaptureAfterPause) {
+            notifyProbeTrace("capture-paused", SystemClock.elapsedRealtime(),
+                "Activity paused; releasing AudioRecord and will restore capture on resume.");
+        }
         stopCapture();
         super.handleOnPause();
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (!resumeCaptureAfterPause) return;
+
+        resumeCaptureAfterPause = false;
+        final long startedAt = SystemClock.elapsedRealtime();
+        notifyProbeTrace("capture-resuming", startedAt,
+            "Activity resumed; reopening AudioRecord for the interrupted capture.");
+        // beginCapture is synchronized and handles an already-running recorder
+        // idempotently. A null PluginCall means lifecycle recovery; failures are
+        // reported as events rather than being silently discarded.
+        beginCapture(null);
+        if (!running) {
+            notifyProbeTrace("capture-resume-failed", startedAt,
+                "Activity resumed but native microphone capture did not restart.");
+        }
     }
 
     // ─── The capture itself ──────────────────────────────────────────────────
