@@ -80,6 +80,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { useNativeLaunchOptions } from "@/App";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogPortal, DialogOverlay } from "@/components/ui/dialog";
@@ -438,13 +439,10 @@ const Sing = () => {
     };
   }, [toast]);
 
-  const livePAOptIn = useMemo(
-    () => new URLSearchParams(window.location.search).has('livePA'),
-    [],
-  );
+  const { livePAOptIn, nativeMicOptIn } = useNativeLaunchOptions();
   const useNativeMic = useMemo(
-    () => androidNativeAudio || new URLSearchParams(window.location.search).has('nativeMic') || livePAOptIn,
-    [androidNativeAudio, livePAOptIn],
+    () => androidNativeAudio || nativeMicOptIn || livePAOptIn,
+    [androidNativeAudio, nativeMicOptIn, livePAOptIn],
   );
 
   // Live PA is intentionally hidden unless explicitly opted into on a native
