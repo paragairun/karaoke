@@ -85,6 +85,7 @@ public final class KaraokeAudioPlugin extends Plugin {
                         Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
                     return new DefaultAudioSink.Builder(context)
                             .setEnableFloatOutput(false)
+                            .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
                             .setAudioProcessors(new AudioProcessor[]{new LiveMicAudioProcessor()})
                             .build();
                 }
