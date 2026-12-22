@@ -974,7 +974,7 @@ const Sing = () => {
           setIsPlayerReady(false);
           toast({ title: "Native audio playback error", description: message || "The audio stream failed.", variant: "destructive" });
         });
-        await setNativeAudioVolumes(1, getVocalsOutputVolume(vocalsVolume));
+        await setNativeAudioVolumes(0.55, getVocalsOutputVolume(vocalsVolume));
         await setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0);
         if (!alive) { await unloadNativeAudio(); return; }
         listener = await addNativeAudioStateListener(apply);
@@ -1000,7 +1000,7 @@ const Sing = () => {
 
   useEffect(() => {
     if (!androidNativeAudio || !isPlayerReady) return;
-    void setNativeAudioVolumes(1, getVocalsOutputVolume(vocalsVolume)).catch(e => console.warn("[sing/native] volume update failed", e));
+    void setNativeAudioVolumes(0.55, getVocalsOutputVolume(vocalsVolume)).catch(e => console.warn("[sing/native] volume update failed", e));
     void setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0).catch(e => console.warn("[sing/native] guide update failed", e));
   }, [androidNativeAudio, isPlayerReady, vocalsEnabled, vocalsVolume]);
   // Single source of truth for "should the vocals guide be silent right
@@ -1327,7 +1327,7 @@ const Sing = () => {
     try {
       // Keep the PA at full internal gain. Android's hardware volume buttons
       // control the shared STREAM_MUSIC output level for both audio tracks.
-      await setNativeLivePAVolume(1);
+      await setNativeLivePAVolume(0.90);
       await startNativeLivePA();
       // The speaker may disconnect while the native start crosses the bridge.
       // Do not leave an auto-started PA stream running on the phone speaker.
@@ -2208,7 +2208,7 @@ const Sing = () => {
               </span>
             </div>
             <p className="text-[10px] text-muted-foreground">
-              Internal PA gain: 100%. Use your device's volume buttons to control the instrumental and Live PA together.
+              Live microphone is mixed into the instrumental output. Use your device's volume buttons for overall speaker volume.
             </p>
           </div>
         )}
