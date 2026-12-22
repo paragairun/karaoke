@@ -85,6 +85,7 @@ describe('decodePcmFrame', () => {
 // ─── Availability ─────────────────────────────────────────────────────────────
 
 const frameHandlers: Array<(e: { pcm: string; rms: number; seq: number; sampleRate: number }) => void> = [];
+const traceHandlers: Array<(e: { phase: string; elapsedMs: number; detail?: string }) => void> = [];
 let fakePlugin: Record<string, ReturnType<typeof vi.fn>>;
 let isNative = true;
 let removeSpy: ReturnType<typeof vi.fn>;
@@ -101,6 +102,7 @@ vi.mock('@capacitor/core', () => ({
 beforeEach(() => {
   __resetNativeMicForTest();
   frameHandlers.length = 0;
+  traceHandlers.length = 0;
   isNative = true;
   registerPluginCalls = 0;
   removeSpy = vi.fn().mockResolvedValue(undefined);
@@ -115,6 +117,7 @@ beforeEach(() => {
     setLivePAVolume: vi.fn().mockResolvedValue({ volume: 0.5 }),
     addListener: vi.fn(async (event: string, handler: never) => {
       if (event === 'frame') frameHandlers.push(handler as never);
+      if (event === 'probeTrace') traceHandlers.push(handler as never);
       return { remove: removeSpy };
     }),
   };
@@ -314,6 +317,33 @@ describe('startNativeMic', () => {
     // Passing 0 to detectPitch would make every lag NaN and silently score
     // nothing at all.
     expect(frames[0].sampleRate).toBe(16000);
+  });
+
+  it('reports a native capture stall when PCM frames stop arriving', async () => {
+    vi.useFakeTimers();
+    const onError = vi.fn();
+    await startNativeMic(() => {}, onError);
+
+    await vi.advanceTimersByTimeAsync(3001);
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0].message).toContain('stopped delivering audio frames');
+    const { getNativeMicDiagnostics } = await import('./nativeMic');
+    expect(getNativeMicDiagnostics().stage).toBe('capture stalled');
+  });
+
+  it('resets the stall watchdog across Android pause and resume', async () => {
+    vi.useFakeTimers();
+    const onError = vi.fn();
+    await startNativeMic(() => {}, onError);
+
+    traceHandlers.forEach(handler => handler({ phase: 'capture-paused', elapsedMs: 0 }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(onError).not.toHaveBeenCalled();
+
+    traceHandlers.forEach(handler => handler({ phase: 'capture-resuming', elapsedMs: 0 }));
+    await vi.advanceTimersByTimeAsync(3001);
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 });
 
