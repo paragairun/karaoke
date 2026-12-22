@@ -122,6 +122,7 @@ interface KaraokeMicPlugin {
   stop(): Promise<void>;
   startLivePA(): Promise<LivePAStatus>;
   getLivePAStatus?(): Promise<LivePAStatus>;
+  isBluetoothSpeakerConnected?(): Promise<{ connected: boolean }>;
   stopLivePA(): Promise<LivePAStatus>;
   setLivePAVolume(options: { volume: number }): Promise<{ volume: number }>;
   addListener(
@@ -640,6 +641,14 @@ export async function stopNativeLivePA(): Promise<void> {
   const p = loadPlugin();
   if (!p) return;
   await p.stopLivePA();
+}
+
+/** Reports whether a Bluetooth media speaker/headset is currently connected. */
+export async function isBluetoothSpeakerConnected(): Promise<boolean> {
+  const p = loadPlugin();
+  if (!p || typeof p.isBluetoothSpeakerConnected !== 'function') return false;
+  const status = await p.isBluetoothSpeakerConnected();
+  return Boolean(status.connected);
 }
 
 /** Sets the independent PA output gain (0..1). */
