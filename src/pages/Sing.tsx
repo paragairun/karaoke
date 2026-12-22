@@ -293,6 +293,7 @@ const Sing = () => {
   const livePAStartInFlightRef = useRef(false);
   const livePADismissedForConnectionRef = useRef(false);
   const bluetoothSpeakerConnectedRef = useRef(false);
+  const livePAStartedForBluetoothRef = useRef(false);
   // Blob URL derived from a single fetch of the vocals stem — drives both the
   // guide Audio element and vocal-activity analysis (Rule 2: one network request).
   const [vocalsBlobUrl, setVocalsBlobUrl] = useState<string | null>(null);
@@ -455,8 +456,8 @@ const Sing = () => {
     void probeNativeMic().then(info => setNativeMicAvailable(Boolean(info))).catch(() => setNativeMicAvailable(false));
   }, []);
 
-  // OFF BY DEFAULT, and it stays that way until it has been confirmed on a
-  // real device with a real speaker.
+  // Latency calibration remains opt-in because it downloads and decodes the
+  // instrumental a second time while playback and scoring are active.
   //
   // Latency calibration needs the backing track's loudness envelope, which
   // means downloading the instrumental A SECOND TIME and decoding it — while
@@ -533,6 +534,7 @@ const Sing = () => {
       stopAnalysis();
       setIsPlaying(false);
       setLivePAEnabled(false);
+      livePAStartedForBluetoothRef.current = false;
     }).then(result => {
       if (alive) handle = result;
       else void result.remove();
@@ -1331,6 +1333,7 @@ const Sing = () => {
       setLivePAVolume(100);
       setLivePAEnabled(true);
       livePADismissedForConnectionRef.current = false;
+      livePAStartedForBluetoothRef.current = bluetoothSpeakerConnectedRef.current;
       if (showToast) {
         toast({
           title: 'Live PA on',
@@ -1362,6 +1365,7 @@ const Sing = () => {
         await stopNativeLivePA();
         setLivePAEnabled(false);
         livePADismissedForConnectionRef.current = true;
+        livePAStartedForBluetoothRef.current = false;
         toast({ title: 'Live PA off', description: 'Microphone scoring and instrumental playback continue.' });
       } catch (error) {
         toast({
@@ -1394,10 +1398,13 @@ const Sing = () => {
         if (bluetoothSpeakerConnectedRef.current) {
           bluetoothSpeakerConnectedRef.current = false;
           livePADismissedForConnectionRef.current = false;
-          if (livePAEnabled) {
-            try { await stopNativeLivePA(); } catch { /* route is already gone */ }
-            if (alive) setLivePAEnabled(false);
-          }
+        }
+        // Stop any PA session that was active on this Bluetooth connection,
+        // including the narrow case where disconnect races with startup.
+        if (livePAStartedForBluetoothRef.current) {
+          livePAStartedForBluetoothRef.current = false;
+          try { await stopNativeLivePA(); } catch { /* route is already gone */ }
+          if (alive) setLivePAEnabled(false);
         }
         return;
       }
@@ -1419,6 +1426,7 @@ const Sing = () => {
   useEffect(() => {
     if (isMicActive || !livePAEnabled) return;
     setLivePAEnabled(false);
+    livePAStartedForBluetoothRef.current = false;
     void stopNativeLivePA().catch(() => {});
   }, [isMicActive, livePAEnabled]);
 
