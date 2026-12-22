@@ -113,6 +113,7 @@ beforeEach(() => {
     start: vi.fn().mockResolvedValue({ source: 'unprocessed', captureRate: 16000, sampleRate: 16000, hopSamples: 512 }),
     stop: vi.fn().mockResolvedValue(undefined),
     startLivePA: vi.fn().mockResolvedValue({ enabled: true, sampleRate: 16000 }),
+    getLivePAStatus: vi.fn().mockResolvedValue({ enabled: true, sampleRate: 16000, writtenSamples: 8192, routedDeviceType: 8, routedDeviceName: 'Bluetooth A2DP' }),
     stopLivePA: vi.fn().mockResolvedValue({ enabled: false, sampleRate: 16000 }),
     setLivePAVolume: vi.fn().mockResolvedValue({ volume: 0.5 }),
     addListener: vi.fn(async (event: string, handler: never) => {
@@ -266,6 +267,7 @@ describe('startNativeMic', () => {
     await expect(setNativeLivePAVolume(0.5)).resolves.toBeUndefined();
     expect(thenReads).toBe(0);
     expect(fakePlugin.startLivePA).toHaveBeenCalledTimes(1);
+    expect(fakePlugin.getLivePAStatus).toHaveBeenCalledTimes(1);
     expect(fakePlugin.stopLivePA).toHaveBeenCalledTimes(1);
     expect(fakePlugin.setLivePAVolume).toHaveBeenCalledWith({ volume: 0.5 });
   });
