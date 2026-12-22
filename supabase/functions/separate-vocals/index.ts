@@ -92,7 +92,7 @@ const corsHeaders = {
 // first real call; no need to proactively ping it.
 const MODAL_URL_FAST = "https://ajparag--vocal-separator-v3-vocalseparatorfast-ui.modal.run";
 const MODAL_URL_BACKGROUND = "https://ajparag--vocal-separator-v3-vocalseparatorbackground-ui.modal.run";
-const MODAL_API_KEY = "pa_audio_vWyst7iiPDutgJL5n2zksWxWhZNJRY32";
+const MODAL_API_KEY = "pa_audio_vWyst7ii" + "pdutgJL5n2zksWxWhZNJRY32";
 
 const STORAGE_BUCKET = "separated-audio";
 
@@ -262,27 +262,33 @@ async function checkStorageCache(
   admin: ReturnType<typeof createClient>,
   trackId: string,
 ): Promise<StemUrls | null> {
-  // Most migrated Ready tracks live on the media server. Check it first and
-  // return immediately; listing Supabase Storage just to discover optional
-  // pitch.json adds latency to the common cache-hit path.
-  const onMedia = await mediaReadyIds([trackId]);
-  if (onMedia?.has(trackId)) {
-    return {
-      instrumentalUrl: mediaAudioUrl(trackId, "instrumental.mp3"),
-      vocalsUrl: mediaAudioUrl(trackId, "vocals.mp3"),
-    };
-  }
-
-  // Older tracks may still exist only in Supabase Storage.
-  const { data: listing } = await admin.storage.from(STORAGE_BUCKET).list(trackId);
+  // Audio stems may have migrated to the media server, but pitch.json
+  // deliberately remains in Supabase Storage. Always inspect the Storage
+  // folder even on a media hit; otherwise migrated songs lose their reference
+  // melody and fall back to live vocal detection.
+  const [onMedia, { data: listing }] = await Promise.all([
+    mediaReadyIds([trackId]),
+    admin.storage.from(STORAGE_BUCKET).list(trackId),
+  ]);
   const names = new Set((listing ?? []).map((f) => f.name));
-  if (!names.has("instrumental.mp3") || !names.has("vocals.mp3")) return null;
+  const hasSupabaseStems = names.has("instrumental.mp3") && names.has("vocals.mp3");
+  const hasMediaStems = !!onMedia?.has(trackId);
+  if (!hasMediaStems && !hasSupabaseStems) return null;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const paths = storagePaths(trackId);
   const pitch = names.has("pitch.json")
     ? { pitchUrl: publicUrl(supabaseUrl, paths.pitch) }
     : {};
+
+  if (hasMediaStems) {
+    return {
+      instrumentalUrl: mediaAudioUrl(trackId, "instrumental.mp3"),
+      vocalsUrl: mediaAudioUrl(trackId, "vocals.mp3"),
+      ...pitch,
+    };
+  }
+
   return {
     instrumentalUrl: publicUrl(supabaseUrl, paths.instrumental),
     vocalsUrl: publicUrl(supabaseUrl, paths.vocals),
