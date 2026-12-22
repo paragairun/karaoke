@@ -540,62 +540,6 @@ public class KaraokeMicPlugin extends Plugin {
         livePaEnqueuedSamples += count;
     }
 
-    private void livePAWriteLoop() {
-        // This is a real-time audio sink. Give it Android's audio scheduling
-        // priority so the instrumental decoder/UI thread cannot starve PA writes.
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
-        try {
-            while (livePaRunning && running) {
-                final short[] chunk;
-                try {
-                    chunk = livePaQueue.poll(100, TimeUnit.MILLISECONDS);
-                } catch (InterruptedException e) {
-                    if (!livePaRunning) break;
-                    continue;
-                }
-                if (chunk == null) continue;
-                final AudioTrack track = livePaTrack;
-                if (track == null) break;
-                int offset = 0;
-                while (offset < chunk.length && livePaRunning && running) {
-                    final int written = track.write(
-                        chunk, offset, chunk.length - offset, AudioTrack.WRITE_BLOCKING);
-                    livePaLastWriteResult = written;
-                    if (written < 0) {
-                        livePaWriteError = "AudioTrack.write returned " + written;
-                        throw new IllegalStateException(livePaWriteError);
-                    }
-                    if (written == 0) {
-                        Thread.yield();
-                        continue;
-                    }
-                    offset += written;
-                    livePaWrittenSamples += written;
-                }
-            }
-        } catch (Exception e) {
-            livePaWriteError = e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
-            Log.e(TAG, "Live PA output failed; microphone scoring will continue", e);
-        } finally {
-            if (livePaRunning) {
-                // A route loss or output error disables only PA. AudioRecord
-                // and its scoring-frame delivery remain untouched.
-                livePaRunning = false;
-                livePaQueue.clear();
-                synchronized (this) {
-                    final AudioTrack failed = livePaTrack;
-                    livePaTrack = null;
-                    if (failed != null) {
-                        try { failed.pause(); } catch (Exception ignored) {}
-                        try { failed.flush(); } catch (Exception ignored) {}
-                        try { failed.release(); } catch (Exception ignored) {}
-                    }
-                }
-                Log.w(TAG, "Live PA stopped after an output error; capture remains active");
-            }
-        }
-    }
-
     private void stopLivePAInternal() {
         livePaRunning = false;
         LiveMicAudioMixer.setEnabled(false);
