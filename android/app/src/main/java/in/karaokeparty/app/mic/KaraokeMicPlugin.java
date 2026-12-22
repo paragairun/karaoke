@@ -678,7 +678,7 @@ public class KaraokeMicPlugin extends Plugin {
         // Remember intent before releasing AudioRecord. An explicit JS stop()
         // while backgrounded clears this flag, so resume never resurrects a
         // session the singer deliberately stopped.
-        resumeCaptureAfterPause = running;
+        resumeCaptureAfterPause = resumeCaptureAfterPause || running;
         if (resumeCaptureAfterPause) {
             notifyProbeTrace("capture-paused", SystemClock.elapsedRealtime(),
                 "Activity paused; releasing AudioRecord and will restore capture on resume.");
@@ -699,10 +699,12 @@ public class KaraokeMicPlugin extends Plugin {
         // beginCapture is synchronized and handles an already-running recorder
         // idempotently. A null PluginCall means lifecycle recovery; failures are
         // reported as events rather than being silently discarded.
-        beginCapture(null);
-        if (!running) {
+        try {
+            beginCapture(null);
+        } catch (Exception error) {
+            Log.e(TAG, "Unexpected error while restoring microphone after Activity resume", error);
             notifyProbeTrace("capture-resume-failed", startedAt,
-                "Activity resumed but native microphone capture did not restart.");
+                "Unexpected microphone resume failure: " + error.getMessage());
         }
     }
 
