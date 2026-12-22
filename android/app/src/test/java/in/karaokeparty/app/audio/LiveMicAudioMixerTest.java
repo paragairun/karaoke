@@ -12,7 +12,7 @@ import org.junit.Test;
 public class LiveMicAudioMixerTest {
     @After public void tearDown() { LiveMicAudioMixer.resetForTest(); }
 
-    @Test public void mixesMicrophoneIntoInstrumentalWithoutClipping() {
+    @Test public void mixesMicrophoneIntoInstrumentalWithIndependentGains() {
         LiveMicAudioMixer.setEnabled(true);
         LiveMicAudioMixer.setVolume(0.5f);
         LiveMicAudioMixer.setMusicVolume(0.5f);
@@ -78,6 +78,30 @@ public class LiveMicAudioMixerTest {
         java.util.Arrays.fill(mic, (short) 4000);
         LiveMicAudioMixer.offer(mic, mic.length, 48000);
         assertTrue(LiveMicAudioMixer.bufferedSamples() > 0);
+
+        ByteBuffer nextInput = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer nextOutput = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 4; i++) nextInput.putShort((short) 2000);
+        nextInput.flip();
+        LiveMicAudioMixer.mix(nextInput, nextOutput, 1, 48000);
+        nextOutput.flip();
+        assertTrue(nextOutput.getShort() > 2000);
+    }
+
+    @Test public void saturatesInsteadOfWrappingWhenMixedSignalExceedsPcmRange() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setMusicVolume(1.0f);
+        LiveMicAudioMixer.setVolume(1.0f);
+        short[] mic = new short[16];
+        java.util.Arrays.fill(mic, (short) 30000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+        ByteBuffer input = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 4; i++) input.putShort((short) 30000);
+        input.flip();
+        LiveMicAudioMixer.mix(input, output, 1, 48000);
+        output.flip();
+        for (int i = 0; i < 4; i++) assertEquals(Short.MAX_VALUE, output.getShort());
     }
 
     @Test public void disablingAndReenablingClearsOldMicrophoneAudio() {
