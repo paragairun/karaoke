@@ -290,186 +290,6 @@ const REF_VOCAL_THRESHOLD = 0.04;         // reference "active"; above SILENCE_R
 const REF_BUFFER_TIMEOUT_MS = 4000;       // soft checkpoint — logs a warning, does not give up
 const REF_BUFFER_HARD_TIMEOUT_MS = 15000; // hard ceiling — actually gives up here
 const METRICS_INTERVAL_MS = 66;           // ~15 UI updates per second
-const LOG_INTERVAL_MS = 10000;            // one [SCORE] console snapshot every 10 s
-
-// =============================================================================
-// DIAGNOSTIC SYSTEM
-// =============================================================================
-// Purpose: every future bug report should start with running
-//   window.dumpVocalDiagnostics()
-// in the browser console and pasting the output, instead of scrolling
-// through hundreds of scattered console.log lines. This module captures:
-//
-//   1. STAGE TRACKER — pass/fail/pending status for every critical
-//      checkpoint in the pipeline (mic permission, ref buffering, graph
-//      connection, etc), in order, with the timestamp of the last update.
-//
-//   2. EVENT LOG — a rolling buffer (last 200 events) of every significant
-//      state transition, each tagged with WHAT happened, WHY (which
-//      function/effect triggered it), and the relevant data at that moment.
-//
-//   3. LIVE VERIFICATION — rather than just logging "ctx.state: running"
-//      (which only proves the context object exists, not that audio is
-//      flowing), the health snapshot actively reads the analyser nodes
-//      RIGHT THEN and reports real RMS values. This distinguishes
-//      "should be working" from "is actually verified working right now".
-//
-//   4. window.dumpVocalDiagnostics() — exposed globally so it can be run
-//      from the browser console at any time, even mid-session, without
-//      needing to reproduce a bug from scratch with fresh logging added.
-// =============================================================================
-
-type StageStatus = 'pending' | 'ok' | 'failed' | 'warning';
-
-interface StageRecord {
-  status: StageStatus;
-  detail: string;
-  ts: number;
-}
-
-const PIPELINE_STAGES = [
-  'mic_permission',
-  'mic_context_created',
-  'mic_stream_connected',
-  'ref_url_received',
-  'ref_audio_buffered',
-  'ref_graph_connected',
-  'ref_audio_playing',
-  'ref_analyser_verified_nonzero',
-  'analysis_loop_running',
-] as const;
-type PipelineStage = typeof PIPELINE_STAGES[number];
-
-// Module-level (not per-hook-instance) so it survives across remounts within
-// the same page session and can be dumped even after a component unmounts.
-const stageTracker = new Map<PipelineStage, StageRecord>();
-const eventLog: Array<{ ts: number; tag: string; message: string; data?: unknown }> = [];
-const EVENT_LOG_MAX = 200;
-
-function recordStage(stage: PipelineStage, status: StageStatus, detail: string) {
-  stageTracker.set(stage, { status, detail, ts: Date.now() });
-}
-
-function logEvent(tag: string, message: string, data?: unknown) {
-  eventLog.push({ ts: Date.now(), tag, message, data });
-  if (eventLog.length > EVENT_LOG_MAX) eventLog.shift();
-  // Still print to console live, with consistent tag formatting, so existing
-  // workflow of watching the console in real time keeps working too.
-  if (data !== undefined) {
-    console.log(`[${tag}] ${message}`, data);
-  } else {
-    console.log(`[${tag}] ${message}`);
-  }
-}
-
-function logWarning(tag: string, message: string, data?: unknown) {
-  eventLog.push({ ts: Date.now(), tag: `${tag}-WARN`, message, data });
-  if (eventLog.length > EVENT_LOG_MAX) eventLog.shift();
-  if (data !== undefined) console.warn(`[${tag}] ${message}`, data);
-  else console.warn(`[${tag}] ${message}`);
-}
-
-function logError(tag: string, message: string, data?: unknown) {
-  eventLog.push({ ts: Date.now(), tag: `${tag}-ERROR`, message, data });
-  if (eventLog.length > EVENT_LOG_MAX) eventLog.shift();
-  if (data !== undefined) console.error(`[${tag}] ${message}`, data);
-  else console.error(`[${tag}] ${message}`);
-}
-
-// Holds live references to the current hook instance's nodes so the global
-// dump function can read REAL current state, not stale closure data.
-interface LiveRefs {
-  userAudioCtx: AudioContext | null;
-  userAnalyser: AnalyserNode | null;
-  refAudioEl: HTMLAudioElement | null;
-  refAudioCtx: AudioContext | null;
-  refAnalyser: AnalyserNode | null;
-  vocalsUrl: string | undefined;
-  isPlaying: boolean | undefined;
-}
-let liveRefsForDump: LiveRefs | null = null;
-
-/**
- * Reads an AnalyserNode RIGHT NOW and returns real RMS — this is the
- * "verified fact" half of the system, as opposed to just reporting object
- * state like ctx.state which can say "running" even while producing silence.
- */
-function readAnalyserRmsNow(analyser: AnalyserNode | null): number | null {
-  if (!analyser) return null;
-  try {
-    const buf = new Float32Array(analyser.fftSize);
-    analyser.getFloatTimeDomainData(buf);
-    let sum = 0;
-    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-    return Math.sqrt(sum / buf.length);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The single command to run when something is wrong:
- *   window.dumpVocalDiagnostics()
- * Prints the full pipeline stage status, a live verification read of both
- * analysers, and the last N events leading up to now — formatted as one
- * readable block that can be copy-pasted directly into a bug report.
- */
-function dumpVocalDiagnostics() {
-  const lines: string[] = [];
-  lines.push('═══════════════════════════════════════════════════════════');
-  lines.push('VOCAL COMPARISON DIAGNOSTICS — ' + new Date().toISOString());
-  lines.push('═══════════════════════════════════════════════════════════');
-
-  lines.push('\n── PIPELINE STAGES ──');
-  for (const stage of PIPELINE_STAGES) {
-    const rec = stageTracker.get(stage);
-    if (!rec) {
-      lines.push(`  [ ? ] ${stage} — never reached`);
-    } else {
-      const icon = rec.status === 'ok' ? '✅' : rec.status === 'failed' ? '❌' : rec.status === 'warning' ? '⚠️ ' : '⏳';
-      const age = ((Date.now() - rec.ts) / 1000).toFixed(1);
-      lines.push(`  ${icon} ${stage} — ${rec.detail} (${age}s ago)`);
-    }
-  }
-
-  lines.push('\n── LIVE VERIFICATION (read right now, not cached) ──');
-  if (liveRefsForDump) {
-    const { userAudioCtx, userAnalyser, refAudioEl, refAudioCtx, refAnalyser, vocalsUrl, isPlaying } = liveRefsForDump;
-    lines.push(`  isPlaying (from Sing.tsx prop): ${isPlaying}`);
-    lines.push(`  vocalsUrl: ${vocalsUrl ? vocalsUrl.slice(0, 60) : 'null'}`);
-    lines.push(`  userAudioCtx.state: ${userAudioCtx?.state ?? 'null'}`);
-    lines.push(`  refAudioCtx.state: ${refAudioCtx?.state ?? 'null'}`);
-    lines.push(`  refAudioEl.paused: ${refAudioEl?.paused ?? 'null'}`);
-    lines.push(`  refAudioEl.currentTime: ${refAudioEl?.currentTime?.toFixed(2) ?? 'null'}`);
-    lines.push(`  refAudioEl.readyState: ${refAudioEl?.readyState ?? 'null'}`);
-    lines.push(`  refAudioEl.volume: ${refAudioEl?.volume ?? 'null'}`);
-    lines.push(`  refAudioEl.muted: ${refAudioEl?.muted ?? 'null'}`);
-    const userRms = readAnalyserRmsNow(userAnalyser);
-    const refRms = readAnalyserRmsNow(refAnalyser);
-    lines.push(`  USER analyser live RMS: ${userRms !== null ? userRms.toFixed(5) : 'analyser not connected'}`
-      + (userRms !== null ? (userRms > 0.0001 ? ' ✅ receiving signal' : ' ❌ SILENCE') : ''));
-    lines.push(`  REF analyser live RMS:  ${refRms !== null ? refRms.toFixed(5) : 'analyser not connected'}`
-      + (refRms !== null ? (refRms > 0.0001 ? ' ✅ receiving signal' : ' ❌ SILENCE') : ''));
-  } else {
-    lines.push('  No active hook instance registered (hook not mounted or never called startAnalysis)');
-  }
-
-  lines.push(`\n── LAST ${Math.min(eventLog.length, 40)} EVENTS ──`);
-  const recent = eventLog.slice(-40);
-  for (const e of recent) {
-    const t = new Date(e.ts).toISOString().split('T')[1].replace('Z', '');
-    lines.push(`  ${t} [${e.tag}] ${e.message}`);
-  }
-
-  lines.push('═══════════════════════════════════════════════════════════');
-  const report = lines.join('\n');
-  console.log(report);
-  return report;
-}
-
-if (typeof window !== 'undefined') {
-  (window as any).dumpVocalDiagnostics = dumpVocalDiagnostics;
-}
 
 // ─── Hook ───────────────────────────────────────────────────────────────────
 
@@ -575,7 +395,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     userSourceRef.current = source;
     userGainRef.current = gain;
     console.log('[MIC] User stream connected to analyser graph');
-    recordStage('mic_stream_connected', 'ok', 'mic stream wired to analyser');
+    
   }, []);
 
   // ─── [REF] Step 1: buffer the reference Audio element (no AudioContext yet) ─
@@ -664,7 +484,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         };
         audio.onerror = (e) => {
           console.error('[REF] Buffering error — will allow retry:', e);
-          recordStage('ref_audio_buffered', 'failed', `audio error during buffering: ${(e as any)?.message ?? 'unknown'}`);
+          
           refInitialisedUrlRef.current = null;
           finish();
         };
@@ -684,9 +504,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         audio.load();
       });
       console.log('[REF] Buffering complete, readyState=', audio.readyState);
-      recordStage('ref_audio_buffered',
-        audio.readyState >= 2 ? 'ok' : 'failed',
-        `readyState=${audio.readyState} (need >=2 to be usable)`);
+      
 
       if (audio.readyState < 2) {
         console.warn('[REF] Element still not ready after hard timeout — allowing retry on next call');
@@ -763,8 +581,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       refSourceRef.current = source;
 
       console.log('[REF] Reference graph connected successfully');
-      recordStage('ref_graph_connected', 'ok',
-        `refCtx.state=${ctx.state}, sampleRate=${ctx.sampleRate}`);
+      
 
       // Immediate sanity check: read the analyser right now, before anything
       // else happens. This gives a single, unambiguous log line confirming
@@ -781,13 +598,9 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
           const isSignal = checkRms > 0.0001;
           console.log('[REF] Post-connect sanity check — analyser RMS:', checkRms.toFixed(5),
             isSignal ? '✅ analyser IS receiving signal' : '❌ analyser still reading silence');
-          recordStage('ref_analyser_verified_nonzero',
-            isSignal ? 'ok' : 'failed',
-            `live RMS = ${checkRms.toFixed(5)} — ${isSignal
-              ? 'signal confirmed: scoring will work'
-              : 'SILENCE: scoring will NOT work — check audio.volume, muted, ctx state, element paused'}`);
+          
         } else {
-          recordStage('ref_analyser_verified_nonzero', 'failed', 'refAnalyser was null at sanity check time');
+          
         }
       }, 500);
 
@@ -796,11 +609,11 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         audio.play()
           .then(() => {
             console.log('[REF] play() succeeded after graph connect');
-            recordStage('ref_audio_playing', 'ok', 'play() resolved without error');
+            
           })
           .catch(e => {
             console.error('[REF] play() failed after graph connect:', e);
-            recordStage('ref_audio_playing', 'failed', `play() rejected: ${(e as Error)?.message ?? String(e)}`);
+            
           });
       }
     } catch (e) {
@@ -860,7 +673,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     const url = options.vocalsUrl;
     console.log('[HOOK] watchVocalsUrl — url:', url ? url.slice(0, 50) : 'null',
       'alreadyBuffered:', refInitialisedUrlRef.current === url);
-    recordStage('ref_url_received', url ? 'ok' : 'pending', url ? `url received: ${url.slice(0, 50)}` : 'no url yet');
+    
     if (!url) return;
     if (refInitialisedUrlRef.current === url && refAudioElRef.current) return;
     bufferReferenceAudio(url);
@@ -1010,7 +823,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             setError(nativeError.message);
             setHasPermission(false);
             setIsActive(false);
-            recordStage('mic_permission', 'failed', 'native capture stalled: ' + nativeError.message);
+            
             void stopNativeMic().catch(stopError => console.warn('[MIC] Cleanup after native capture stall failed:', stopError));
           });
           // stopAnalysis invalidates this attempt. Never let a late bridge
@@ -1024,7 +837,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             nativeInfoRef.current = info;
             setHasPermission(true);
             console.log('[MIC] Native capture active:', info);
-            recordStage('mic_permission', 'ok', `native: ${info.source ?? 'unknown'} @ ${info.sampleRate} Hz`);
+            
           }
         } catch (e) {
           if (optionsRef.current.requireNativeMic) {
@@ -1034,7 +847,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             throw new Error('Native Android microphone startup failed: ' + (e instanceof Error ? e.message : String(e)));
           }
           console.warn('[MIC] Native capture failed; using browser microphone:', e);
-          recordStage('mic_permission', 'warning', 'native capture failed; using browser microphone');
+          
         }
         if (optionsRef.current.requireNativeMic && !nativeInfoRef.current) {
           throw new Error('Native Android microphone is unavailable. WebView microphone capture is disabled.');
@@ -1043,7 +856,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
 
       if (!optionsRef.current.requireNativeMic) {
         console.log('[MIC] Requesting browser microphone...');
-        recordStage('mic_permission', 'pending', 'requesting...');
+        
       }
       const stream = nativeInfoRef.current || optionsRef.current.requireNativeMic ? null : await requestMicrophone();
       if (startGeneration !== startGenerationRef.current) {
@@ -1054,7 +867,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       if (stream) {
         setHasPermission(true);
         console.log('[MIC] Granted:', stream.getAudioTracks()[0]?.label);
-        recordStage('mic_permission', 'ok', `granted: ${stream.getAudioTracks()[0]?.label ?? 'unknown device'}`);
+        
       }
 
       // Native AudioRecord already supplies PCM frames directly. Requiring a
@@ -1065,7 +878,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         userAudioCtxRef.current = null;
         userAnalyserRef.current = null;
         console.log('[MIC] Native capture active; skipping browser mic AudioContext');
-        recordStage('mic_context_created', 'ok', 'not required for native AudioRecord');
+        
       } else {
         console.log('[MIC] Creating user AudioContext (mic singleton)...');
         const ctx = await createAudioContext();
@@ -1075,8 +888,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         }
         userAudioCtxRef.current = ctx;
         console.log('[MIC] User AudioContext ready — state:', ctx.state, 'sampleRate:', ctx.sampleRate);
-        recordStage('mic_context_created', ctx.state === 'running' ? 'ok' : 'warning',
-          `state=${ctx.state}, sampleRate=${ctx.sampleRate}`);
+        
 
         const analyser = ctx.createAnalyser();
         analyser.fftSize = FFT_SIZE;
@@ -1124,7 +936,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       const freqDb = new Float32Array(FFT_SIZE / 2);
       let refTimeFloat: Float32Array<ArrayBuffer> | null = null;
       let lastMetricsAt = 0;
-      let lastLogAt = performance.now();
 
       const analyze = () => {
         const nativeLive = nativeInfoRef.current !== null;
@@ -1301,7 +1112,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       setIsActive(true);
       analyze();
       console.log('[HOOK] Analysis loop started');
-      recordStage('analysis_loop_running', 'ok', 'requestAnimationFrame loop started');
+      
 
     } catch (err) {
       if (startGeneration !== startGenerationRef.current) return;
@@ -1315,7 +1126,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         void stopNativeMic().catch(stopError => console.warn('[MIC] Cleanup after start failure failed:', stopError));
       }
       setError(formatMicrophoneError(err));
-      recordStage('mic_permission', 'failed', `error: ${(err as Error)?.message ?? String(err)}`);
+      
       setHasPermission(false);
       setIsActive(false);
       } finally {
@@ -1420,19 +1231,7 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     };
   }, [stopAnalysis, teardownReferenceAudio]);
 
-  // Keep liveRefsForDump populated so window.dumpVocalDiagnostics() can read
-  // real current state at any time without needing to reproduce the bug.
-  // Runs on every render (cheap — just pointer assignments).
-  useEffect(() => {
-    liveRefsForDump = {
-      userAudioCtx: userAudioCtxRef.current,
-      userAnalyser: userAnalyserRef.current,
-      refAudioEl: refAudioElRef.current,
-      refAudioCtx: refAudioCtxRef.current,
-      refAnalyser: refAnalyserRef.current,
-      vocalsUrl: optionsRef.current.vocalsUrl,
-      isPlaying: optionsRef.current.isPlaying,
-    };
+
   });
 
   return {
