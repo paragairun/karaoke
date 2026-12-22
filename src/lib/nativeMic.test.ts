@@ -101,7 +101,8 @@ vi.mock('@capacitor/core', () => ({
 
 beforeEach(() => {
   __resetNativeMicForTest();
-  frameHandlers.length = 0;\n  traceHandlers.length = 0;
+  frameHandlers.length = 0;
+  traceHandlers.length = 0;
   isNative = true;
   registerPluginCalls = 0;
   removeSpy = vi.fn().mockResolvedValue(undefined);
@@ -115,7 +116,8 @@ beforeEach(() => {
     stopLivePA: vi.fn().mockResolvedValue({ enabled: false, sampleRate: 16000 }),
     setLivePAVolume: vi.fn().mockResolvedValue({ volume: 0.5 }),
     addListener: vi.fn(async (event: string, handler: never) => {
-      if (event === 'frame') frameHandlers.push(handler as never);\n      if (event === 'probeTrace') traceHandlers.push(handler as never);
+      if (event === 'frame') frameHandlers.push(handler as never);
+      if (event === 'probeTrace') traceHandlers.push(handler as never);
       return { remove: removeSpy };
     }),
   };
