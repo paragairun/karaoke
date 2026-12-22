@@ -23,6 +23,7 @@ public final class LiveMicAudioMixer {
     private static double readFraction;
     private static boolean enabled;
     private static float volume = 0.90f;
+    private static float musicVolume = 0.45f;
     private static long droppedSamples;
     private static long mixedSamples;
 
@@ -40,6 +41,10 @@ public final class LiveMicAudioMixer {
     }
 
     public static synchronized float getVolume() { return volume; }
+    public static synchronized void setMusicVolume(float value) {
+        musicVolume = Math.max(0f, Math.min(1f, value));
+    }
+    public static synchronized float getMusicVolume() { return musicVolume; }
     public static synchronized int bufferedSamples() { return size; }
     public static synchronized long droppedSamples() { return droppedSamples; }
     public static synchronized long mixedSamples() { return mixedSamples; }
@@ -89,7 +94,7 @@ public final class LiveMicAudioMixer {
         for (int frame = 0; frame < frames; frame++) {
             float mic = enabled ? nextSample(step) * volume : 0f;
             for (int channel = 0; channel < channels; channel++) {
-                int music = input.getShort();
+                int music = Math.round(input.getShort() * musicVolume);
                 int mixed = Math.round(music + mic * 32767f);
                 output.putShort((short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, mixed)));
             }
@@ -135,6 +140,7 @@ public final class LiveMicAudioMixer {
     static synchronized void resetForTest() {
         enabled = false;
         volume = 0.90f;
+        musicVolume = 0.45f;
         droppedSamples = 0;
         mixedSamples = 0;
         clearBuffer();

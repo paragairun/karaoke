@@ -26,7 +26,7 @@ public class LiveMicAudioMixerTest {
         LiveMicAudioMixer.mix(input, output, 1, 48000);
         output.flip();
 
-        assertTrue(output.getShort() > 9000);
+        assertTrue(output.getShort() > 7000);
         assertEquals(32, LiveMicAudioMixer.mixedSamples());
     }
 

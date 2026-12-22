@@ -139,7 +139,10 @@ public final class KaraokeAudioPlugin extends Plugin {
                 instrumentalUrl = backing;
                 guideUrl = vocals;
                 instrumental.setMediaItem(MediaItem.fromUri(backing));
-                instrumental.setVolume(instrumentalVolume);
+                LiveMicAudioMixer.setMusicVolume(instrumentalVolume);
+                // Keep the player-level gain at unity: music gain is applied
+                // before mic mixing so the two sources remain independent.
+                instrumental.setVolume(1.0f);
                 instrumental.prepare();
                 if (vocals != null && !vocals.trim().isEmpty()) {
                     guide.setMediaItem(MediaItem.fromUri(vocals));
@@ -205,7 +208,8 @@ public final class KaraokeAudioPlugin extends Plugin {
         instrumentalVolume = (float) Math.max(0d, Math.min(1d, backing));
         guideVolume = (float) Math.max(0d, Math.min(1d, vocals));
         main.post(() -> {
-            if (instrumental != null) instrumental.setVolume(instrumentalVolume);
+            LiveMicAudioMixer.setMusicVolume(instrumentalVolume);
+            if (instrumental != null) instrumental.setVolume(1.0f);
             if (guide != null) guide.setVolume(guideEnabled ? guideVolume : 0f);
             call.resolve(status());
         });
