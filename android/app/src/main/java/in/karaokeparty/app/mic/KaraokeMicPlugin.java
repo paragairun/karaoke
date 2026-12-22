@@ -2,17 +2,13 @@ package in.karaokeparty.app.mic;
 
 import android.Manifest;
 import android.media.AudioDeviceInfo;
-import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
-import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.util.Log;
 import android.os.SystemClock;
-
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.TimeUnit;
+import in.karaokeparty.app.audio.LiveMicAudioMixer;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -50,11 +46,10 @@ import com.getcapacitor.annotation.PermissionCallback;
 //
 // WHAT THIS PLUGIN IS AND IS NOT
 // ------------------------------
-// It is the microphone, and only the microphone. Playback stays exactly where
-// it is — the <audio> element in the WebView — because that is already a plain
-// media stream that Android routes to A2DP correctly. Moving playback in here
-// would mean reimplementing seeking, the vocals crossfade and the lyrics clock
-// in Java for no gain.
+// It owns microphone capture and scoring-frame delivery. On Android, audible
+// Live PA is mixed into the instrumental ExoPlayer PCM output by
+// LiveMicAudioProcessor; this avoids a second AudioTrack and playback clock.
+
 //
 // Scoring also stays in TypeScript. There is one pitch detector and one scoring
 // model in this project (src/lib/vocalScoring.ts), and there will go on being
@@ -99,22 +94,10 @@ public class KaraokeMicPlugin extends Plugin {
     private String activeSource = "none";
     private int captureRate;
 
-    // Live PA is an optional branch from the SAME AudioRecord samples used by
-    // scoring. The bounded queue and dedicated writer thread ensure a slow
-    // Bluetooth route can drop PA audio without ever blocking microphone reads.
-    private static final int LIVE_PA_QUEUE_CAPACITY = 4;
-    private final ArrayBlockingQueue<short[]> livePaQueue =
-        new ArrayBlockingQueue<>(LIVE_PA_QUEUE_CAPACITY);
+    // Live PA is mixed into the instrumental ExoPlayer output. AudioRecord
+    // remains the single capture source for both scoring and audible monitoring.
     private volatile boolean livePaRunning;
-    private volatile float livePaVolume = 1.0f;
-    private AudioTrack livePaTrack;
-    private Thread livePaThread;
-    // Volatile counters bridge capture/writer threads into read-only status.
-    private volatile long livePaEnqueuedSamples;
-    private volatile long livePaWrittenSamples;
-    private volatile long livePaDroppedChunks;
-    private volatile int livePaLastWriteResult;
-    private volatile String livePaWriteError = "";
+    private volatile float livePaVolume = 0.90f;
 
     // ─── Capability ──────────────────────────────────────────────────────────
 
@@ -447,74 +430,11 @@ public class KaraokeMicPlugin extends Plugin {
                 call.reject("Start microphone scoring before enabling Live PA");
                 return;
             }
-            if (livePaRunning && livePaTrack != null) {
-                call.resolve(livePAStatus(true));
-                return;
-            }
-
-            AudioTrack track = null;
-            try {
-                final int minBuffer = AudioTrack.getMinBufferSize(
-                    captureRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                if (minBuffer <= 0) {
-                    call.reject("This device cannot initialise Live PA audio output");
-                    return;
-                }
-
-                // Android treats this as ordinary media/speech output. Do not
-                // set MODE_IN_COMMUNICATION or request Bluetooth SCO: the
-                // existing instrumental player must remain on the media route.
-                final AudioFormat format = new AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(captureRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build();
-                final AudioAttributes attributes = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    // Match the working instrumental ExoPlayer path exactly.
-                    // Speech content can trigger OEM voice-oriented routing;
-                    // Live PA must remain ordinary media on Bluetooth A2DP.
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build();
-                final int bufferBytes = Math.max(minBuffer, captureRate * 2 / 10);
-                track = new AudioTrack.Builder()
-                    .setAudioAttributes(attributes)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(bufferBytes)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build();
-
-                if (track.getState() != AudioTrack.STATE_INITIALIZED) {
-                    track.release();
-                    call.reject("Live PA audio output could not be initialised");
-                    return;
-                }
-
-                track.setVolume(livePaVolume);
-                livePaEnqueuedSamples = 0;
-                livePaWrittenSamples = 0;
-                livePaDroppedChunks = 0;
-                livePaLastWriteResult = 0;
-                livePaWriteError = "";
-                track.play();
-                livePaTrack = track;
-                livePaQueue.clear();
-                livePaRunning = true;
-                livePaThread = new Thread(this::livePAWriteLoop, "KaraokeLivePAWriter");
-                livePaThread.setPriority(Thread.NORM_PRIORITY);
-                livePaThread.start();
-
-                Log.i(TAG, "Live PA started: media route, sampleRate=" + captureRate);
-                call.resolve(livePAStatus(true));
-            } catch (Exception e) {
-                if (track != null) {
-                    try { track.release(); } catch (Exception ignored) {}
-                }
-                livePaTrack = null;
-                livePaRunning = false;
-                Log.e(TAG, "Could not start Live PA", e);
-                call.reject("Could not start Live PA: " + e.getMessage());
-            }
+            livePaRunning = true;
+            LiveMicAudioMixer.setVolume(livePaVolume);
+            LiveMicAudioMixer.setEnabled(true);
+            Log.i(TAG, "Live PA enabled in shared ExoPlayer output mixer; captureRate=" + captureRate);
+            call.resolve(livePAStatus(true));
         }
     }
 
@@ -526,14 +446,9 @@ public class KaraokeMicPlugin extends Plugin {
 
     @PluginMethod
     public void setLivePAVolume(PluginCall call) {
-        final double requested = call.getDouble("volume", 1.0);
+        final double requested = call.getDouble("volume", 0.90);
         livePaVolume = (float) Math.max(0.0, Math.min(1.0, requested));
-        synchronized (this) {
-            if (livePaTrack != null) {
-                try { livePaTrack.setVolume(livePaVolume); }
-                catch (Exception e) { Log.w(TAG, "Could not update Live PA volume", e); }
-            }
-        }
+        LiveMicAudioMixer.setVolume(livePaVolume);
         final JSObject result = new JSObject();
         result.put("volume", livePaVolume);
         call.resolve(result);
@@ -573,118 +488,48 @@ public class KaraokeMicPlugin extends Plugin {
 
     private JSObject livePAStatus(boolean enabled) {
         final JSObject result = new JSObject();
-        final AudioTrack track = livePaTrack;
-        result.put("enabled", enabled && livePaRunning && track != null);
+        result.put("enabled", enabled && livePaRunning && LiveMicAudioMixer.isEnabled());
         result.put("sampleRate", captureRate);
-        result.put("queueDepth", livePaQueue.size());
-        result.put("enqueuedSamples", livePaEnqueuedSamples);
-        result.put("writtenSamples", livePaWrittenSamples);
-        result.put("droppedChunks", livePaDroppedChunks);
-        result.put("lastWriteResult", livePaLastWriteResult);
-        result.put("writeError", livePaWriteError);
-        AudioDeviceInfo routed = null;
-        if (track != null && android.os.Build.VERSION.SDK_INT >= 23) {
-            try { routed = track.getRoutedDevice(); }
-            catch (Exception error) { Log.w(TAG, "Could not read Live PA routed device", error); }
+        result.put("bufferedSamples", LiveMicAudioMixer.bufferedSamples());
+        result.put("mixedFrames", LiveMicAudioMixer.mixedSamples());
+        result.put("droppedSamples", LiveMicAudioMixer.droppedSamples());
+
+        // ExoPlayer owns the actual AudioTrack route. AudioManager.getDevices()
+        // only tells us which outputs are available, not which one is selected.
+        AudioDeviceInfo availableBluetooth = null;
+        try {
+            AudioManager manager = (AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (manager != null) {
+                for (AudioDeviceInfo device : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    int type = device.getType();
+                    if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            || (android.os.Build.VERSION.SDK_INT >= 31
+                                && (type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                                    || type == AudioDeviceInfo.TYPE_BLE_HEADSET))) {
+                        availableBluetooth = device;
+                        break;
+                    }
+                }
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Could not inspect available Bluetooth outputs", error);
         }
-        result.put("routedDeviceType", routed == null ? -1 : routed.getType());
-        result.put("routedDeviceName", routed == null ? "unavailable" : routed.getProductName().toString());
+        result.put("availableBluetoothDeviceType", availableBluetooth == null ? -1 : availableBluetooth.getType());
+        result.put("availableBluetoothDeviceName", availableBluetooth == null ? "" : availableBluetooth.getProductName().toString());
         return result;
     }
 
     /** Called only by the capture thread; never waits for speaker I/O. */
     private void enqueueLivePA(short[] samples, int count) {
         if (!livePaRunning || count <= 0) return;
-        final short[] copy = new short[count];
-        System.arraycopy(samples, 0, copy, 0, count);
-        if (!livePaQueue.offer(copy)) {
-            // Keep the newest speech rather than building an ever-growing
-            // delayed queue behind a congested Bluetooth speaker.
-            livePaQueue.poll();
-            livePaDroppedChunks++;
-            livePaQueue.offer(copy);
-        }
-        livePaEnqueuedSamples += count;
+        LiveMicAudioMixer.offer(samples, count, captureRate);
     }
 
-    private void livePAWriteLoop() {
-        // This is a real-time audio sink. Give it Android's audio scheduling
-        // priority so the instrumental decoder/UI thread cannot starve PA writes.
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
-        try {
-            while (livePaRunning && running) {
-                final short[] chunk;
-                try {
-                    chunk = livePaQueue.poll(100, TimeUnit.MILLISECONDS);
-                } catch (InterruptedException e) {
-                    if (!livePaRunning) break;
-                    continue;
-                }
-                if (chunk == null) continue;
-                final AudioTrack track = livePaTrack;
-                if (track == null) break;
-                int offset = 0;
-                while (offset < chunk.length && livePaRunning && running) {
-                    final int written = track.write(
-                        chunk, offset, chunk.length - offset, AudioTrack.WRITE_BLOCKING);
-                    livePaLastWriteResult = written;
-                    if (written < 0) {
-                        livePaWriteError = "AudioTrack.write returned " + written;
-                        throw new IllegalStateException(livePaWriteError);
-                    }
-                    if (written == 0) {
-                        Thread.yield();
-                        continue;
-                    }
-                    offset += written;
-                    livePaWrittenSamples += written;
-                }
-            }
-        } catch (Exception e) {
-            livePaWriteError = e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
-            Log.e(TAG, "Live PA output failed; microphone scoring will continue", e);
-        } finally {
-            if (livePaRunning) {
-                // A route loss or output error disables only PA. AudioRecord
-                // and its scoring-frame delivery remain untouched.
-                livePaRunning = false;
-                livePaQueue.clear();
-                synchronized (this) {
-                    final AudioTrack failed = livePaTrack;
-                    livePaTrack = null;
-                    if (failed != null) {
-                        try { failed.pause(); } catch (Exception ignored) {}
-                        try { failed.flush(); } catch (Exception ignored) {}
-                        try { failed.release(); } catch (Exception ignored) {}
-                    }
-                }
-                Log.w(TAG, "Live PA stopped after an output error; capture remains active");
-            }
-        }
-    }
-
+    /** Called only by the capture thread; never waits for speaker I/O. */
     private void stopLivePAInternal() {
         livePaRunning = false;
-        livePaQueue.clear();
-        final Thread thread = livePaThread;
-        livePaThread = null;
-        if (thread != null && thread != Thread.currentThread()) {
-            thread.interrupt();
-            try { thread.join(300); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
-
-        final AudioTrack track;
-        synchronized (this) {
-            track = livePaTrack;
-            livePaTrack = null;
-        }
-        if (track != null) {
-            try { track.pause(); } catch (Exception e) { Log.w(TAG, "Live PA pause failed", e); }
-            try { track.flush(); } catch (Exception e) { Log.w(TAG, "Live PA flush failed", e); }
-            try { track.release(); } catch (Exception e) { Log.w(TAG, "Live PA release failed", e); }
-        }
-        Log.i(TAG, "Live PA stopped");
+        LiveMicAudioMixer.setEnabled(false);
+        Log.i(TAG, "Live PA disabled in shared ExoPlayer output mixer");
     }
 
     @PluginMethod
@@ -833,7 +678,7 @@ public class KaraokeMicPlugin extends Plugin {
      */
     private void readLoop() {
         // Keep capture delivery on Android's real-time audio scheduling class;
-        // this same reader feeds both the scorer and the independent PA writer.
+        // this reader feeds both the scorer and the shared ExoPlayer mixer.
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
         final int decimateBy = captureRate / MicFrames.TARGET_SAMPLE_RATE;
         final MicFrames.Decimator decimator = decimateBy > 1
@@ -866,8 +711,8 @@ public class KaraokeMicPlugin extends Plugin {
             }
 
             // PA receives the unfiltered microphone block before scoring's
-            // decimation. This is a copy/queue operation only; no speaker
-            // write or Bluetooth wait is allowed on the capture thread.
+            // decimation. This only resamples/appends to the bounded PCM ring;
+            // no speaker write or Bluetooth wait is allowed on the capture thread.
             enqueueLivePA(input, read);
 
             // Level comes from the FULL-RATE block, before any filtering, so

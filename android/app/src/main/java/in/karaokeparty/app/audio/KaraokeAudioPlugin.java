@@ -1,5 +1,6 @@
 package in.karaokeparty.app.audio;
 
+import android.content.Context;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Handler;
@@ -11,7 +12,11 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -25,7 +30,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * Owns both audible stems. The instrumental player is the master clock; the
  * optional guide player is independently gain-controlled and periodically
  * corrected against that clock. Both use Android's normal MEDIA audio route.
- * Microphone capture/scoring remains a separate input path.
+ * Microphone capture/scoring remains a separate input path; optional Live PA
+ * PCM is mixed into the instrumental's ExoPlayer sink so both share one output clock.
  */
 @CapacitorPlugin(name = "KaraokeAudio")
 public final class KaraokeAudioPlugin extends Plugin {
@@ -38,7 +44,7 @@ public final class KaraokeAudioPlugin extends Plugin {
     private ExoPlayer guide;
     private String instrumentalUrl;
     private String guideUrl;
-    private float instrumentalVolume = 1.0f;
+    private float instrumentalVolume = 0.45f;
     private float guideVolume = 0.30f;
     private boolean guideEnabled;
     private boolean released;
@@ -68,7 +74,27 @@ public final class KaraokeAudioPlugin extends Plugin {
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
-        ExoPlayer player = new ExoPlayer.Builder(getContext()).build();
+        ExoPlayer player;
+        if (manageAudioFocus) {
+            // The instrumental is the master clock and owns the one audible
+            // output path. Live microphone PCM is mixed before the AudioTrack
+            // write, rather than being played by a second independent track.
+            DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(getContext()) {
+                @Override
+                protected AudioSink buildAudioSink(
+                        Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
+                    return new DefaultAudioSink.Builder(context)
+                            .setEnableFloatOutput(false)
+                            .setAudioProcessors(new AudioProcessor[]{new LiveMicAudioProcessor()})
+                            .build();
+                }
+            };
+            player = new ExoPlayer.Builder(getContext(), renderersFactory).build();
+        } else {
+            // Never inject the mic into the guide stem or the singer would hear
+            // a doubled voice when guide vocals are enabled.
+            player = new ExoPlayer.Builder(getContext()).build();
+        }
         player.setAudioAttributes(attributes, manageAudioFocus);
         player.setHandleAudioBecomingNoisy(true);
         player.addListener(new Player.Listener() {
@@ -113,7 +139,10 @@ public final class KaraokeAudioPlugin extends Plugin {
                 instrumentalUrl = backing;
                 guideUrl = vocals;
                 instrumental.setMediaItem(MediaItem.fromUri(backing));
-                instrumental.setVolume(instrumentalVolume);
+                LiveMicAudioMixer.setMusicVolume(instrumentalVolume);
+                // Keep the player-level gain at unity: music gain is applied
+                // before mic mixing so the two sources remain independent.
+                instrumental.setVolume(1.0f);
                 instrumental.prepare();
                 if (vocals != null && !vocals.trim().isEmpty()) {
                     guide.setMediaItem(MediaItem.fromUri(vocals));
@@ -179,7 +208,8 @@ public final class KaraokeAudioPlugin extends Plugin {
         instrumentalVolume = (float) Math.max(0d, Math.min(1d, backing));
         guideVolume = (float) Math.max(0d, Math.min(1d, vocals));
         main.post(() -> {
-            if (instrumental != null) instrumental.setVolume(instrumentalVolume);
+            LiveMicAudioMixer.setMusicVolume(instrumentalVolume);
+            if (instrumental != null) instrumental.setVolume(1.0f);
             if (guide != null) guide.setVolume(guideEnabled ? guideVolume : 0f);
             call.resolve(status());
         });
