@@ -8,6 +8,7 @@ import {
   startNativeLivePA,
   stopNativeLivePA,
   setNativeLivePAVolume,
+  isBluetoothSpeakerConnected,
   stopNativeMic,
   ANALYSIS_GAIN,
   __resetNativeMicForTest,
@@ -114,6 +115,7 @@ beforeEach(() => {
     stop: vi.fn().mockResolvedValue(undefined),
     startLivePA: vi.fn().mockResolvedValue({ enabled: true, sampleRate: 16000 }),
     getLivePAStatus: vi.fn().mockResolvedValue({ enabled: true, sampleRate: 16000, writtenSamples: 8192, routedDeviceType: 8, routedDeviceName: 'Bluetooth A2DP' }),
+    isBluetoothSpeakerConnected: vi.fn().mockResolvedValue({ connected: true }),
     stopLivePA: vi.fn().mockResolvedValue({ enabled: false, sampleRate: 16000 }),
     setLivePAVolume: vi.fn().mockResolvedValue({ volume: 0.5 }),
     addListener: vi.fn(async (event: string, handler: never) => {
@@ -230,6 +232,26 @@ describe('probeNativeMic', () => {
 });
 
 // ─── Capture ──────────────────────────────────────────────────────────────────
+
+describe('Bluetooth speaker detection', () => {
+  it('reports a connected Bluetooth media output', async () => {
+    await probeNativeMic();
+    await expect(isBluetoothSpeakerConnected()).resolves.toBe(true);
+    expect(fakePlugin.isBluetoothSpeakerConnected).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports disconnected when no Bluetooth media output is present', async () => {
+    await probeNativeMic();
+    fakePlugin.isBluetoothSpeakerConnected.mockResolvedValue({ connected: false });
+    await expect(isBluetoothSpeakerConnected()).resolves.toBe(false);
+  });
+
+  it('remains compatible with older APKs without the route method', async () => {
+    await probeNativeMic();
+    delete (fakePlugin as Record<string, unknown>).isBluetoothSpeakerConnected;
+    await expect(isBluetoothSpeakerConnected()).resolves.toBe(false);
+  });
+});
 
 describe('startNativeMic', () => {
   it('does not await the Capacitor proxy between availability and AudioRecord startup', async () => {
