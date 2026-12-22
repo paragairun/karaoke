@@ -15,6 +15,7 @@ public class LiveMicAudioMixerTest {
     @Test public void mixesMicrophoneIntoInstrumentalWithoutClipping() {
         LiveMicAudioMixer.setEnabled(true);
         LiveMicAudioMixer.setVolume(0.5f);
+        LiveMicAudioMixer.setMusicVolume(0.5f);
         short[] mic = new short[1600];
         java.util.Arrays.fill(mic, (short) 10000);
         LiveMicAudioMixer.offer(mic, mic.length, 48000);
