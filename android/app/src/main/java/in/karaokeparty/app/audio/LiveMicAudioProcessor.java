@@ -25,7 +25,7 @@ public final class LiveMicAudioProcessor extends BaseAudioProcessor {
     }
 
     @Override
-    protected void onQueueInput(ByteBuffer inputBuffer) {
+    public void queueInput(ByteBuffer inputBuffer) {
         if (!inputBuffer.hasRemaining()) return;
         ByteBuffer outputBuffer = replaceOutputBuffer(inputBuffer.remaining());
         LiveMicAudioMixer.mix(inputBuffer, outputBuffer, channels, sampleRate);
