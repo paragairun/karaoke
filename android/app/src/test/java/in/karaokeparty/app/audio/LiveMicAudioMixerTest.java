@@ -32,6 +32,7 @@ public class LiveMicAudioMixerTest {
     }
 
     @Test public void disabledMixerLeavesInstrumentalUnchanged() {
+        LiveMicAudioMixer.setMusicVolume(1.0f);
         LiveMicAudioMixer.setEnabled(false);
         ByteBuffer input = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer output = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
@@ -40,6 +41,26 @@ public class LiveMicAudioMixerTest {
         LiveMicAudioMixer.mix(input, output, 1, 48000);
         output.flip();
         for (int i = 0; i < 4; i++) assertEquals(1234, output.getShort());
+    }
+
+    @Test public void musicGainRemainsIndependentWhenLivePAMuted() {
+        LiveMicAudioMixer.setMusicVolume(0.5f);
+        LiveMicAudioMixer.setEnabled(false);
+        ByteBuffer input = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+        input.putShort((short) 1000).putShort((short) -1000).flip();
+        LiveMicAudioMixer.mix(input, output, 1, 48000);
+        output.flip();
+        assertEquals(500, output.getShort());
+        assertEquals(-500, output.getShort());
+    }
+
+    @Test public void sixteenKhzCaptureIsExpandedToMixerRate() {
+        LiveMicAudioMixer.setEnabled(true);
+        short[] mic = new short[160];
+        java.util.Arrays.fill(mic, (short) 4000);
+        LiveMicAudioMixer.offer(mic, mic.length, 16000);
+        assertEquals(480, LiveMicAudioMixer.bufferedSamples());
     }
 
     @Test public void overrunDropsOldSamplesInsteadOfGrowingLatency() {
