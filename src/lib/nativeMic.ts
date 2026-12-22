@@ -449,6 +449,7 @@ export function probeNativeMic(): Promise<NativeMicInfo | null> {
  */
 export function startNativeMic(
   onFrame: (frame: NativeMicFrame) => void,
+  onError?: (error: Error) => void,
 ): Promise<NativeMicInfo | null> {
   if (nativeStartInFlight) {
     console.info('[nativeMic] Joining in-flight native capture startup');
@@ -486,6 +487,7 @@ function assertNativeMicStartupCurrent(generation: number): void {
 async function startNativeMicOnce(
   onFrame: (frame: NativeMicFrame) => void,
   lifecycleGeneration: number,
+  onError?: (error: Error) => void,
 ): Promise<NativeMicInfo | null> {
   updateNativeMicDiagnostics({ stage: 'probing plugin', detail: 'Checking whether this APK exposes native microphone capture.' });
   console.info('[nativeMic] stage: probe');
@@ -510,6 +512,25 @@ async function startNativeMicOnce(
   try {
     nativeTraceListener = await withNativeMicTimeout('persistent native trace listener registration',
       p.addListener('probeTrace', event => {
+        if (event.phase === 'capture-paused') {
+          nativeMicWatchdogPaused = true;
+          clearNativeMicWatchdog();
+          updateNativeMicDiagnostics({ stage: 'capture paused', detail: event.detail || 'Android Activity paused; native capture is intentionally suspended.' });
+          return;
+        }
+        if (event.phase === 'capture-resuming' || event.phase === 'capture-started') {
+          nativeMicWatchdogPaused = false;
+          updateNativeMicDiagnostics({ stage: 'capture resuming', detail: event.detail || 'Android Activity resumed; waiting for fresh PCM frames.' });
+          armNativeMicWatchdog();
+          return;
+        }
+        if (event.phase === 'capture-resume-failed' || event.phase === 'audio-read-failed') {
+          const error = new Error(event.detail || 'Native Android microphone capture failed.');
+          clearNativeMicWatchdog();
+          updateNativeMicDiagnostics({ stage: 'capture failed', detail: error.message, error: error.message });
+          onError?.(error);
+          return;
+        }
         updateNativeMicDiagnostics({
           stage: 'native ' + event.phase,
           detail: event.detail || 'Native lifecycle event received.',
@@ -537,6 +558,7 @@ async function startNativeMicOnce(
       info,
       error: null,
     }, nativeMicDiagnostics.frames === 1 || nativeMicDiagnostics.frames % 8 === 0);
+    armNativeMicWatchdog();
     onFrame({
       samples: decodePcmFrame(e.pcm),
       level: e.rms * ANALYSIS_GAIN,
@@ -561,6 +583,9 @@ async function startNativeMicOnce(
       detail: 'Native start() resolved. Waiting for the first PCM frame event.',
       info: merged,
     });
+    nativeMicWatchdogPaused = false;
+    nativeMicStallHandler = onError ?? null;
+    armNativeMicWatchdog();
     console.log('[nativeMic] Capture started:', merged);
     return merged;
   } catch (e) {
