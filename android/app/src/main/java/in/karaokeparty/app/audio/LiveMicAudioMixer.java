@@ -103,7 +103,17 @@ public final class LiveMicAudioMixer {
     }
 
     private static float nextSample(double step) {
-        if (size < 2) return 0f;
+        if (size == 0) {
+            readFraction = 0;
+            return 0f;
+        }
+        if (size == 1) {
+            float last = ring[readIndex];
+            readIndex = (readIndex + 1) % CAPACITY;
+            size = 0;
+            readFraction = 0;
+            return last;
+        }
         int next = (readIndex + 1) % CAPACITY;
         float value = ring[readIndex] + (ring[next] - ring[readIndex]) * (float) readFraction;
         readFraction += step;

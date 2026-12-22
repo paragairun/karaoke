@@ -63,6 +63,35 @@ public class LiveMicAudioMixerTest {
         assertEquals(480, LiveMicAudioMixer.bufferedSamples());
     }
 
+    @Test public void underrunOutputsSilenceForMicAndRecoversOnNextSamples() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setMusicVolume(1.0f);
+        ByteBuffer input = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 4; i++) input.putShort((short) 2000);
+        input.flip();
+        LiveMicAudioMixer.mix(input, output, 1, 48000);
+        output.flip();
+        for (int i = 0; i < 4; i++) assertEquals(2000, output.getShort());
+
+        short[] mic = new short[8];
+        java.util.Arrays.fill(mic, (short) 4000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+        assertTrue(LiveMicAudioMixer.bufferedSamples() > 0);
+    }
+
+    @Test public void disablingAndReenablingClearsOldMicrophoneAudio() {
+        LiveMicAudioMixer.setEnabled(true);
+        short[] mic = new short[20];
+        java.util.Arrays.fill(mic, (short) 5000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+        assertEquals(20, LiveMicAudioMixer.bufferedSamples());
+        LiveMicAudioMixer.setEnabled(false);
+        assertEquals(0, LiveMicAudioMixer.bufferedSamples());
+        LiveMicAudioMixer.setEnabled(true);
+        assertEquals(0, LiveMicAudioMixer.bufferedSamples());
+    }
+
     @Test public void overrunDropsOldSamplesInsteadOfGrowingLatency() {
         LiveMicAudioMixer.setEnabled(true);
         short[] mic = new short[12000];
