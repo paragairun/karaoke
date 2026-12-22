@@ -520,7 +520,7 @@ async function startNativeMicOnce(
         }
         if (event.phase === 'capture-resuming' || event.phase === 'capture-started') {
           nativeMicWatchdogPaused = false;
-          updateNativeMicDiagnostics({ stage: 'capture resuming', detail: event.detail || 'Android Activity resumed; waiting for fresh PCM frames.' });
+          updateNativeMicDiagnostics({ stage: 'capture resuming', detail: event.detail || 'Android Activity resumed; waiting for fresh PCM frames.', lastFrameAt: null });
           armNativeMicWatchdog();
           return;
         }
