@@ -84,7 +84,8 @@ describe('decodePcmFrame', () => {
 
 // ─── Availability ─────────────────────────────────────────────────────────────
 
-const frameHandlers: Array<(e: { pcm: string; rms: number; seq: number; sampleRate: number }) => void> = [];\nconst traceHandlers: Array<(e: { phase: string; elapsedMs: number; detail?: string }) => void> = [];
+const frameHandlers: Array<(e: { pcm: string; rms: number; seq: number; sampleRate: number }) => void> = [];
+const traceHandlers: Array<(e: { phase: string; elapsedMs: number; detail?: string }) => void> = [];
 let fakePlugin: Record<string, ReturnType<typeof vi.fn>>;
 let isNative = true;
 let removeSpy: ReturnType<typeof vi.fn>;
