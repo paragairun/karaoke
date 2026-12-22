@@ -204,8 +204,9 @@ const App = () => (
         <AuthCallbackGate>
           <BrowserRouter>
             <ExitGuard />
-            <Suspense fallback={<PageLoader />}>
-              <Routes>
+            <NativeLaunchProvider>
+              <Suspense fallback={<PageLoader />}>
+                <Routes>
                 <Route path="/"                    element={<Index />} />
                 <Route path="/auth"                element={<Auth />} />
                 <Route path="/sing/:trackId"       element={<Sing />} />
@@ -218,8 +219,9 @@ const App = () => (
                 <Route path="/party/:code/queue"   element={<PartyQueue />} />
                 <Route path="*"                    element={<NotFound />} />
                 <Route path="/privacy" element={<PrivacyPolicy />} />
-              </Routes>
-            </Suspense>
+                </Routes>
+              </Suspense>
+            </NativeLaunchProvider>
           </BrowserRouter>
         </AuthCallbackGate>
       </AuthProvider>
