@@ -102,6 +102,7 @@ import { alignLyricsToVocals, activityFromContour, activityFromIntervals } from 
 import { analyzeVocalActivityFromBuffer, getLineSingingDuration, type VocalInterval } from "@/lib/vocalActivityAnalyzer";
 import { useBackGuard, useBeforeUnloadGuard } from "@/hooks/useBackGuard";
 import { useWakeLock } from "@/hooks/useWakeLock";
+import { setMediaSession } from "@/lib/audioPermissions";
 
 import { holdAutoReload } from "@/lib/appVersion";
 import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
