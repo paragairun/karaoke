@@ -120,14 +120,28 @@ interface KaraokeMicPlugin {
   isAvailable(): Promise<NativeMicInfo & { available: boolean }>;
   start(): Promise<NativeMicInfo>;
   stop(): Promise<void>;
-  startLivePA(): Promise<{ enabled: boolean; sampleRate: number }>;
-  stopLivePA(): Promise<{ enabled: boolean; sampleRate: number }>;
+  startLivePA(): Promise<LivePAStatus>;
+  getLivePAStatus?(): Promise<LivePAStatus>;
+  stopLivePA(): Promise<LivePAStatus>;
   setLivePAVolume(options: { volume: number }): Promise<{ volume: number }>;
   addListener(
     event: 'frame',
     handler: (e: { pcm: string; rms: number; seq: number; sampleRate: number }) => void,
   ): Promise<{ remove: () => Promise<void> }>;
   addListener(event: 'probeTrace', handler: (e: { phase: string; elapsedMs: number; detail?: string }) => void): Promise<{ remove: () => Promise<void> }>;
+}
+
+export interface LivePAStatus {
+  enabled: boolean;
+  sampleRate: number;
+  queueDepth?: number;
+  enqueuedSamples?: number;
+  writtenSamples?: number;
+  droppedChunks?: number;
+  lastWriteResult?: number;
+  writeError?: string;
+  routedDeviceType?: number;
+  routedDeviceName?: string;
 }
 
 let plugin: KaraokeMicPlugin | null = null;
@@ -604,10 +618,21 @@ async function startNativeMicOnce(
 }
 
 /** Starts the native PA output branch; requires an active native mic capture. */
-export async function startNativeLivePA(): Promise<{ enabled: boolean; sampleRate: number }> {
+export async function startNativeLivePA(): Promise<LivePAStatus> {
   const p = loadPlugin();
   if (!p) throw new Error('Native microphone/Live PA is not available in this app build');
-  return p.startLivePA();
+  const started = await p.startLivePA();
+  // Let AudioTrack establish its media route and the writer consume initial
+  // microphone PCM before reading the route/counters. Older APKs may not yet
+  // expose getLivePAStatus(), so retain their start response unchanged.
+  if (typeof p.getLivePAStatus !== 'function') return started;
+  await new Promise(resolve => setTimeout(resolve, 600));
+  const status = await p.getLivePAStatus();
+  updateNativeMicDiagnostics({
+    nativeRuntime: { ...nativeMicDiagnostics.nativeRuntime, livePA: JSON.stringify(status) },
+  });
+  console.info('[nativeMic] Live PA output status', status);
+  return status;
 }
 
 /** Stops PA output only. Microphone capture and scoring continue. */

@@ -109,6 +109,12 @@ public class KaraokeMicPlugin extends Plugin {
     private volatile float livePaVolume = 1.0f;
     private AudioTrack livePaTrack;
     private Thread livePaThread;
+    // Volatile counters bridge capture/writer threads into read-only status.
+    private volatile long livePaEnqueuedSamples;
+    private volatile long livePaWrittenSamples;
+    private volatile long livePaDroppedChunks;
+    private volatile int livePaLastWriteResult;
+    private volatile String livePaWriteError = "";
 
     // ─── Capability ──────────────────────────────────────────────────────────
 
@@ -169,6 +175,7 @@ public class KaraokeMicPlugin extends Plugin {
             result.put("captureRunning", running);
             result.put("activeAudioSource", activeSource);
             result.put("captureRate", captureRate);
+            result.put("livePA", livePAStatus(livePaRunning));
             result.put("readerThreadAlive", readerThread != null && readerThread.isAlive());
             result.put("readerThreadName", readerThread == null ? "none" : readerThread.getName());
             result.put("audioRecordPresent", recorder != null);
@@ -464,7 +471,10 @@ public class KaraokeMicPlugin extends Plugin {
                     .build();
                 final AudioAttributes attributes = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    // Match the working instrumental ExoPlayer path exactly.
+                    // Speech content can trigger OEM voice-oriented routing;
+                    // Live PA must remain ordinary media on Bluetooth A2DP.
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build();
                 final int bufferBytes = Math.max(minBuffer, captureRate * 2 / 10);
                 track = new AudioTrack.Builder()
@@ -481,6 +491,11 @@ public class KaraokeMicPlugin extends Plugin {
                 }
 
                 track.setVolume(livePaVolume);
+                livePaEnqueuedSamples = 0;
+                livePaWrittenSamples = 0;
+                livePaDroppedChunks = 0;
+                livePaLastWriteResult = 0;
+                livePaWriteError = "";
                 track.play();
                 livePaTrack = track;
                 livePaQueue.clear();
@@ -524,10 +539,29 @@ public class KaraokeMicPlugin extends Plugin {
         call.resolve(result);
     }
 
+    @PluginMethod
+    public void getLivePAStatus(PluginCall call) {
+        call.resolve(livePAStatus(livePaRunning));
+    }
+
     private JSObject livePAStatus(boolean enabled) {
         final JSObject result = new JSObject();
-        result.put("enabled", enabled && livePaRunning && livePaTrack != null);
+        final AudioTrack track = livePaTrack;
+        result.put("enabled", enabled && livePaRunning && track != null);
         result.put("sampleRate", captureRate);
+        result.put("queueDepth", livePaQueue.size());
+        result.put("enqueuedSamples", livePaEnqueuedSamples);
+        result.put("writtenSamples", livePaWrittenSamples);
+        result.put("droppedChunks", livePaDroppedChunks);
+        result.put("lastWriteResult", livePaLastWriteResult);
+        result.put("writeError", livePaWriteError);
+        AudioDeviceInfo routed = null;
+        if (track != null && android.os.Build.VERSION.SDK_INT >= 23) {
+            try { routed = track.getRoutedDevice(); }
+            catch (Exception error) { Log.w(TAG, "Could not read Live PA routed device", error); }
+        }
+        result.put("routedDeviceType", routed == null ? -1 : routed.getType());
+        result.put("routedDeviceName", routed == null ? "unavailable" : routed.getProductName().toString());
         return result;
     }
 
@@ -540,8 +574,10 @@ public class KaraokeMicPlugin extends Plugin {
             // Keep the newest speech rather than building an ever-growing
             // delayed queue behind a congested Bluetooth speaker.
             livePaQueue.poll();
+            livePaDroppedChunks++;
             livePaQueue.offer(copy);
         }
+        livePaEnqueuedSamples += count;
     }
 
     private void livePAWriteLoop() {
@@ -561,17 +597,21 @@ public class KaraokeMicPlugin extends Plugin {
                 while (offset < chunk.length && livePaRunning && running) {
                     final int written = track.write(
                         chunk, offset, chunk.length - offset, AudioTrack.WRITE_BLOCKING);
+                    livePaLastWriteResult = written;
                     if (written < 0) {
-                        throw new IllegalStateException("AudioTrack write failed: " + written);
+                        livePaWriteError = "AudioTrack.write returned " + written;
+                        throw new IllegalStateException(livePaWriteError);
                     }
                     if (written == 0) {
                         Thread.yield();
                         continue;
                     }
                     offset += written;
+                    livePaWrittenSamples += written;
                 }
             }
         } catch (Exception e) {
+            livePaWriteError = e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
             Log.e(TAG, "Live PA output failed; microphone scoring will continue", e);
         } finally {
             if (livePaRunning) {
