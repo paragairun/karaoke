@@ -43,9 +43,9 @@ describe("native launch options", () => {
 
     expect(container.querySelector('[data-testid="flags"]')?.textContent).toBe("true:false");
     const stageLink = [...container.querySelectorAll("a")].find(a => a.textContent === "Party stage")!;
-    act(() => stageLink.click());
+    act(() => { stageLink.click(); window.history.replaceState({}, "", "/party/AB12/stage"); });
     const singLink = [...container.querySelectorAll("a")].find(a => a.textContent === "Choose song")!;
-    act(() => singLink.click());
+    act(() => { singLink.click(); window.history.replaceState({}, "", "/sing/song-1"); });
     expect(container.querySelector('[data-testid="flags"]')?.textContent).toBe("true:false");
   });
 });
