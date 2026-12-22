@@ -31,6 +31,7 @@ export const state = {
   rafCb: null as null | (() => void),
   audios: [] as FakeAudio[],
   refOutputSilenced: false,
+  refAnalyserConnectedToSilentOutput: false,
   files: {} as Record<string, unknown>,   // URL -> JSON served by the mocked fetch
 };
 
@@ -41,7 +42,9 @@ function makeAnalyser(kind: 'mic' | 'ref') {
     getFloatTimeDomainData: (arr: Float32Array) => (kind === 'mic' ? state.mic : state.ref)(arr, state.clock),
     getFloatFrequencyData: (arr: Float32Array) => arr.fill(-100),
     getByteFrequencyData: (arr: Uint8Array) => arr.fill(0),
-    connect: vi.fn(), disconnect: vi.fn(),
+    connect: vi.fn((target: any) => {
+      if (kind === 'ref' && target?.gain) state.refAnalyserConnectedToSilentOutput = true;
+    }), disconnect: vi.fn(),
   };
   return a;
 }
@@ -83,7 +86,7 @@ export function installAudioMocks() {
   (window as any).AudioContext = function () { return makeCtx('ref'); };
   (window as any).requestAnimationFrame = (cb: () => void) => { state.rafCb = cb; return 1; };
   (window as any).cancelAnimationFrame = () => { state.rafCb = null; };
-  state.clock = 0; state.mic = silence; state.ref = tone(220, 0.21); state.rafCb = null; state.audios = []; state.refOutputSilenced = false; state.files = {};
+  state.clock = 0; state.mic = silence; state.ref = tone(220, 0.21); state.rafCb = null; state.audios = []; state.refOutputSilenced = false; state.refAnalyserConnectedToSilentOutput = false; state.files = {};
   (globalThis as any).fetch = async (url: string) =>
     url in state.files
       ? new Response(JSON.stringify(state.files[url]), { status: 200 })
