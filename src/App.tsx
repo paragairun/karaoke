@@ -38,6 +38,11 @@ import { AuthCallbackGate } from "@/components/AuthCallbackGate";
 import { useAutoRefresh } from "@/hooks/useAutoRefresh";
 import { useExitGuard } from "@/hooks/useExitGuard";
 import { AndroidPushRegistration } from "@/components/AndroidPushRegistration";
+import { captureInitialLivePAOptIn } from "@/lib/livePAOptIn";
+
+// Capture the Android launch opt-in before BrowserRouter can navigate away
+// from the initial URL and discard its query string.
+captureInitialLivePAOptIn();
 
 // Legacy #/ links -> clean paths, before the router reads the URL.
 // "/#/party/AB12/queue" becomes "/party/AB12/queue". OAuth returns
