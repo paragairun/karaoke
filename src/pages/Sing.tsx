@@ -439,7 +439,7 @@ const Sing = () => {
     };
   }, [toast]);
 
-  const livePAOptIn = isLivePAOptIn(window.sessionStorage);
+  const livePAOptIn = isLivePAOptIn();
   const useNativeMic = useMemo(
     () => androidNativeAudio || new URLSearchParams(window.location.search).has('nativeMic') || livePAOptIn,
     [androidNativeAudio, livePAOptIn],
