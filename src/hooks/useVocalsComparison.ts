@@ -1001,6 +1001,17 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
             nativeLevelRef.current = frame.level;
             nativeRateRef.current = frame.sampleRate;
             nativeFramesRef.current++;
+          }, nativeError => {
+            if (startGeneration !== startGenerationRef.current) return;
+            nativeInfoRef.current = null;
+            nativeWindowRef.current.reset();
+            nativeLevelRef.current = 0;
+            nativeRateRef.current = 0;
+            setError(nativeError.message);
+            setHasPermission(false);
+            setIsActive(false);
+            recordStage('mic_permission', 'failed', 'native capture stalled: ' + nativeError.message);
+            void stopNativeMic().catch(stopError => console.warn('[MIC] Cleanup after native capture stall failed:', stopError));
           });
           // stopAnalysis invalidates this attempt. Never let a late bridge
           // response revive a capture session after the user has stopped or
