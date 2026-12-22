@@ -526,20 +526,6 @@ public class KaraokeMicPlugin extends Plugin {
     }
 
     /** Called only by the capture thread; never waits for speaker I/O. */
-    private void enqueueLivePA(short[] samples, int count) {
-        if (!livePaRunning || count <= 0) return;
-        final short[] copy = new short[count];
-        System.arraycopy(samples, 0, copy, 0, count);
-        if (!livePaQueue.offer(copy)) {
-            // Keep the newest speech rather than building an ever-growing
-            // delayed queue behind a congested Bluetooth speaker.
-            livePaQueue.poll();
-            livePaDroppedChunks++;
-            livePaQueue.offer(copy);
-        }
-        livePaEnqueuedSamples += count;
-    }
-
     private void stopLivePAInternal() {
         livePaRunning = false;
         LiveMicAudioMixer.setEnabled(false);
