@@ -1039,10 +1039,8 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
         // result can be used.
         const scoringOpen = optionsRef.current.scoringEnabled !== false && optionsRef.current.isPlaying !== false;
         let userPitch = 0;
-        let userClarity = 0;
         if (scoringOpen && referenceActive && loudEnough && analysisSamples) {
           const p = detectPitch(analysisSamples, analysisRate);
-          userClarity = p.clarity;
           if (p.hz > 0 && p.clarity >= VOICE_MIN_CLARITY) userPitch = p.hz;
         }
         const isVoiceDetected = loudEnough && (userPitch > 0 || !(scoringOpen && referenceActive));
@@ -1054,26 +1052,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
           t: now, scoringOpen, refActive: referenceActive, refPitch,
           userVoiced: scoringNow, userPitch,
         });
-
-        // ── Diagnostics (standing requirement: one snapshot every 10 s) ─────
-        if (now - lastLogAt >= LOG_INTERVAL_MS) {
-          lastLogAt = now;
-          if (!refAnalyser) console.warn('[SCORE] reference analyser not connected');
-          const snap = scorerRef.current.snapshot();
-          console.log('[SCORE]', {
-            userVol: userVolume.toFixed(4), noiseFloor: noiseFloorRef.current.floor.toFixed(4),
-            voiceThreshold: voiceThreshold.toFixed(4), loudEnough, userClarity: userClarity.toFixed(2),
-            voiceDetected: isVoiceDetected,
-            refSource: contour ? 'melody' : 'live', refVol: refVolume.toFixed(4), refActive: referenceActive, scoringOpen,
-            userPitch: userPitch.toFixed(1), refPitch: refPitch.toFixed(1),
-            accuracy: snap.accuracy?.toFixed(1) ?? '-', flow: snap.flow?.toFixed(1) ?? '-',
-            expression: snap.expression?.toFixed(1) ?? '-', total: snap.total,
-            scoredFrames: snap.scoredFrames,
-            completionPct: snap.completion !== null ? (snap.completion * 100).toFixed(1) : '-',
-            refCtxState: refAudioCtxRef.current?.state ?? 'null',
-            userCtxState: userAudioCtxRef.current?.state ?? 'null',
-          });
-        }
 
         // ── Publish (~15x/s; exact values via getSessionSnapshot) ───────────
         if (now - lastMetricsAt >= METRICS_INTERVAL_MS) {
