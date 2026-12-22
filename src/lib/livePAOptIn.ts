@@ -13,8 +13,13 @@ export function captureLivePAOptIn(search: string, storage: SessionStore): boole
   return requested || storage.getItem(LIVE_PA_OPT_IN_KEY) === '1';
 }
 
-export function isLivePAOptIn(storage: Pick<Storage, 'getItem'>): boolean {
-  return storage.getItem(LIVE_PA_OPT_IN_KEY) === '1';
+export function isLivePAOptIn(storage?: Pick<Storage, 'getItem'>): boolean {
+  try {
+    const session = storage ?? (typeof window !== 'undefined' ? window.sessionStorage : undefined);
+    return session?.getItem(LIVE_PA_OPT_IN_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 /** Safe to call at app bootstrap; storage may be unavailable in restricted contexts. */
