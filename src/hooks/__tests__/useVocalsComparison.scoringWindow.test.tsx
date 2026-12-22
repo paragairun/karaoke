@@ -24,6 +24,7 @@ describe('useVocalsComparison browser scoring path', () => {
     expect(audioPermissionsMock.createAudioContext).toHaveBeenCalledTimes(1);
     // The reference analyser is routed to the destination through a zero-gain
     // node so browsers render the graph without leaking guide vocals.
+    expect(state.refAnalyserConnectedToSilentOutput).toBe(true);
     expect(state.refOutputSilenced).toBe(true);
 
     // Learn the room noise, then feed an in-tune singer signal through the
