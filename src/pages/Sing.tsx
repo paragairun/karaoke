@@ -1329,6 +1329,12 @@ const Sing = () => {
       // control the shared STREAM_MUSIC output level for both audio tracks.
       await setNativeLivePAVolume(1);
       await startNativeLivePA();
+      // The speaker may disconnect while the native start crosses the bridge.
+      // Do not leave an auto-started PA stream running on the phone speaker.
+      if (!showToast && !bluetoothSpeakerConnectedRef.current) {
+        await stopNativeLivePA();
+        return;
+      }
       setLivePAEnabled(true);
       livePADismissedForConnectionRef.current = false;
       livePAStartedForBluetoothRef.current = bluetoothSpeakerConnectedRef.current;
