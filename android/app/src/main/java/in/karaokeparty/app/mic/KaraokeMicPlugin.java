@@ -678,7 +678,7 @@ public class KaraokeMicPlugin extends Plugin {
      */
     private void readLoop() {
         // Keep capture delivery on Android's real-time audio scheduling class;
-        // this same reader feeds both the scorer and the independent PA writer.
+        // this reader feeds both the scorer and the shared ExoPlayer mixer.
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
         final int decimateBy = captureRate / MicFrames.TARGET_SAMPLE_RATE;
         final MicFrames.Decimator decimator = decimateBy > 1
@@ -711,8 +711,8 @@ public class KaraokeMicPlugin extends Plugin {
             }
 
             // PA receives the unfiltered microphone block before scoring's
-            // decimation. This is a copy/queue operation only; no speaker
-            // write or Bluetooth wait is allowed on the capture thread.
+            // decimation. This only resamples/appends to the bounded PCM ring;
+            // no speaker write or Bluetooth wait is allowed on the capture thread.
             enqueueLivePA(input, read);
 
             // Level comes from the FULL-RATE block, before any filtering, so
