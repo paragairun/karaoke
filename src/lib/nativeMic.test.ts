@@ -318,9 +318,9 @@ describe('startNativeMic', () => {
   });
 
   it('reports a native capture stall when PCM frames stop arriving', async () => {
+    vi.useFakeTimers();
     const onError = vi.fn();
     await startNativeMic(() => {}, onError);
-    vi.useFakeTimers();
 
     await vi.advanceTimersByTimeAsync(3001);
 
@@ -331,9 +331,9 @@ describe('startNativeMic', () => {
   });
 
   it('resets the stall watchdog across Android pause and resume', async () => {
+    vi.useFakeTimers();
     const onError = vi.fn();
     await startNativeMic(() => {}, onError);
-    vi.useFakeTimers();
 
     traceHandlers.forEach(handler => handler({ phase: 'capture-paused', elapsedMs: 0 }));
     await vi.advanceTimersByTimeAsync(5000);
