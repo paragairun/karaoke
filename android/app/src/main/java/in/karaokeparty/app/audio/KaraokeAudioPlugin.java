@@ -44,7 +44,7 @@ public final class KaraokeAudioPlugin extends Plugin {
     private ExoPlayer guide;
     private String instrumentalUrl;
     private String guideUrl;
-    private float instrumentalVolume = 0.55f;
+    private float instrumentalVolume = 0.45f;
     private float guideVolume = 0.30f;
     private boolean guideEnabled;
     private boolean released;

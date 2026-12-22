@@ -1005,6 +1005,11 @@ const Sing = () => {
     void setNativeAudioVolumes(instrumentalVolume / 100, getVocalsOutputVolume(vocalsVolume)).catch(e => console.warn("[sing/native] volume update failed", e));
     void setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0).catch(e => console.warn("[sing/native] guide update failed", e));
   }, [androidNativeAudio, isPlayerReady, vocalsEnabled, vocalsVolume, instrumentalVolume]);
+
+  useEffect(() => {
+    if (!androidNativeAudio) return;
+    void setNativeLivePAVolume(livePAVolume / 100).catch(e => console.warn("[sing/native] Live PA gain update failed", e));
+  }, [androidNativeAudio, livePAVolume]);
   // Single source of truth for "should the vocals guide be silent right
   // now" -- used identically in all three places that touch this audio
   // element (creation, playback sync, volume sync). Previously each place
