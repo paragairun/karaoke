@@ -289,7 +289,6 @@ const Sing = () => {
   const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
   const [vocalsEnabled, setVocalsEnabled] = useState(true);
   const [livePAEnabled, setLivePAEnabled] = useState(false);
-  const [livePAVolume, setLivePAVolume] = useState(100);
   const livePAStartInFlightRef = useRef(false);
   const livePADismissedForConnectionRef = useRef(false);
   const bluetoothSpeakerConnectedRef = useRef(false);
@@ -1330,7 +1329,6 @@ const Sing = () => {
       // control the shared STREAM_MUSIC output level for both audio tracks.
       await setNativeLivePAVolume(1);
       await startNativeLivePA();
-      setLivePAVolume(100);
       setLivePAEnabled(true);
       livePADismissedForConnectionRef.current = false;
       livePAStartedForBluetoothRef.current = bluetoothSpeakerConnectedRef.current;
@@ -2203,23 +2201,8 @@ const Sing = () => {
                 {isMicActive ? "Starts automatically when a Bluetooth speaker connects" : "Start the microphone to enable Live PA"}
               </span>
             </div>
-            <div className="flex items-center gap-3">
-              <Speaker className="w-4 h-4 text-muted-foreground shrink-0" />
-              <Slider
-                value={[livePAVolume]}
-                onValueChange={v => {
-                  setLivePAVolume(v[0]);
-                  void setNativeLivePAVolume(v[0] / 100).catch(error =>
-                    console.warn('[LivePA] Volume update failed:', error));
-                }}
-                max={100} min={0} step={5}
-                disabled={!livePAEnabled}
-                className="flex-1"
-              />
-              <span className="text-[10px] text-muted-foreground w-8 text-right">{livePAVolume}%</span>
-            </div>
             <p className="text-[10px] text-muted-foreground">
-              Bluetooth delay and speaker sound picked up by the microphone may affect the experience.
+              Internal PA gain: 100%. Use your device's volume buttons to control the instrumental and Live PA together.
             </p>
           </div>
         )}
