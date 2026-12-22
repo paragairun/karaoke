@@ -288,6 +288,8 @@ const Sing = () => {
   } | null>(null);
   const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
   const [vocalsEnabled, setVocalsEnabled] = useState(true);
+  const [instrumentalVolume, setInstrumentalVolume] = useState(45);
+  const [livePAVolume, setLivePAVolume] = useState(90);
   const [livePAEnabled, setLivePAEnabled] = useState(false);
   const livePAStartInFlightRef = useRef(false);
   const livePADismissedForConnectionRef = useRef(false);
@@ -974,7 +976,7 @@ const Sing = () => {
           setIsPlayerReady(false);
           toast({ title: "Native audio playback error", description: message || "The audio stream failed.", variant: "destructive" });
         });
-        await setNativeAudioVolumes(0.55, getVocalsOutputVolume(vocalsVolume));
+        await setNativeAudioVolumes(instrumentalVolume / 100, getVocalsOutputVolume(vocalsVolume));
         await setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0);
         if (!alive) { await unloadNativeAudio(); return; }
         listener = await addNativeAudioStateListener(apply);
@@ -1000,9 +1002,9 @@ const Sing = () => {
 
   useEffect(() => {
     if (!androidNativeAudio || !isPlayerReady) return;
-    void setNativeAudioVolumes(0.55, getVocalsOutputVolume(vocalsVolume)).catch(e => console.warn("[sing/native] volume update failed", e));
+    void setNativeAudioVolumes(instrumentalVolume / 100, getVocalsOutputVolume(vocalsVolume)).catch(e => console.warn("[sing/native] volume update failed", e));
     void setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0).catch(e => console.warn("[sing/native] guide update failed", e));
-  }, [androidNativeAudio, isPlayerReady, vocalsEnabled, vocalsVolume]);
+  }, [androidNativeAudio, isPlayerReady, vocalsEnabled, vocalsVolume, instrumentalVolume]);
   // Single source of truth for "should the vocals guide be silent right
   // now" -- used identically in all three places that touch this audio
   // element (creation, playback sync, volume sync). Previously each place
@@ -1325,9 +1327,8 @@ const Sing = () => {
     if (livePAEnabled || livePAStartInFlightRef.current || !isMicActive) return;
     livePAStartInFlightRef.current = true;
     try {
-      // Keep the PA at full internal gain. Android's hardware volume buttons
-      // control the shared STREAM_MUSIC output level for both audio tracks.
-      await setNativeLivePAVolume(0.90);
+      // Keep microphone gain independently adjustable from the instrumental.
+      await setNativeLivePAVolume(livePAVolume / 100);
       await startNativeLivePA();
       // The speaker may disconnect while the native start crosses the bridge.
       // Do not leave an auto-started PA stream running on the phone speaker.
@@ -1361,7 +1362,7 @@ const Sing = () => {
     } finally {
       livePAStartInFlightRef.current = false;
     }
-  }, [livePAEnabled, isMicActive, toast]);
+  }, [livePAEnabled, isMicActive, livePAVolume, toast]);
 
   const toggleLivePA = useCallback(async () => {
     if (livePAEnabled) {
@@ -2207,8 +2208,30 @@ const Sing = () => {
                 {isMicActive ? "Starts automatically when a Bluetooth speaker connects" : "Start the microphone to enable Live PA"}
               </span>
             </div>
+            <div className="flex items-center gap-3">
+              <span className="text-[10px] text-muted-foreground w-16 shrink-0">Music</span>
+              <Slider
+                aria-label="Instrumental volume"
+                value={[instrumentalVolume]}
+                onValueChange={v => setInstrumentalVolume(v[0])}
+                max={100} min={0} step={5}
+                className="flex-1"
+              />
+              <span className="text-[10px] text-muted-foreground w-8 text-right">{instrumentalVolume}%</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-[10px] text-muted-foreground w-16 shrink-0">Live voice</span>
+              <Slider
+                aria-label="Live microphone volume"
+                value={[livePAVolume]}
+                onValueChange={v => setLivePAVolume(v[0])}
+                max={100} min={0} step={5}
+                className="flex-1"
+              />
+              <span className="text-[10px] text-muted-foreground w-8 text-right">{livePAVolume}%</span>
+            </div>
             <p className="text-[10px] text-muted-foreground">
-              Live microphone is mixed into the instrumental output. Use your device's volume buttons for overall speaker volume.
+              Adjust music and microphone independently. Device volume controls the combined speaker output.
             </p>
           </div>
         )}
