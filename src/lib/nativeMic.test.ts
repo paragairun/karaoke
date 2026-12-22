@@ -114,7 +114,7 @@ beforeEach(() => {
     start: vi.fn().mockResolvedValue({ source: 'unprocessed', captureRate: 16000, sampleRate: 16000, hopSamples: 512 }),
     stop: vi.fn().mockResolvedValue(undefined),
     startLivePA: vi.fn().mockResolvedValue({ enabled: true, sampleRate: 16000 }),
-    getLivePAStatus: vi.fn().mockResolvedValue({ enabled: true, sampleRate: 16000, writtenSamples: 8192, routedDeviceType: 8, routedDeviceName: 'Bluetooth A2DP' }),
+    getLivePAStatus: vi.fn().mockResolvedValue({ enabled: true, sampleRate: 16000, mixedFrames: 8192, availableBluetoothDeviceType: 8, availableBluetoothDeviceName: 'Bluetooth A2DP' }),
     isBluetoothSpeakerConnected: vi.fn().mockResolvedValue({ connected: true }),
     stopLivePA: vi.fn().mockResolvedValue({ enabled: false, sampleRate: 16000 }),
     setLivePAVolume: vi.fn().mockResolvedValue({ volume: 0.5 }),

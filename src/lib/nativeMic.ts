@@ -135,14 +135,11 @@ interface KaraokeMicPlugin {
 export interface LivePAStatus {
   enabled: boolean;
   sampleRate: number;
-  queueDepth?: number;
-  enqueuedSamples?: number;
-  writtenSamples?: number;
-  droppedChunks?: number;
-  lastWriteResult?: number;
-  writeError?: string;
-  routedDeviceType?: number;
-  routedDeviceName?: string;
+  bufferedSamples?: number;
+  mixedFrames?: number;
+  droppedSamples?: number;
+  availableBluetoothDeviceType?: number;
+  availableBluetoothDeviceName?: string;
 }
 
 let plugin: KaraokeMicPlugin | null = null;

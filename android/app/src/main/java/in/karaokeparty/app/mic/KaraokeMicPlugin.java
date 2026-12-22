@@ -490,13 +490,13 @@ public class KaraokeMicPlugin extends Plugin {
         final JSObject result = new JSObject();
         result.put("enabled", enabled && livePaRunning && LiveMicAudioMixer.isEnabled());
         result.put("sampleRate", captureRate);
-        result.put("queueDepth", LiveMicAudioMixer.bufferedSamples());
-        result.put("enqueuedSamples", LiveMicAudioMixer.bufferedSamples());
-        result.put("writtenSamples", LiveMicAudioMixer.mixedSamples());
-        result.put("droppedChunks", LiveMicAudioMixer.droppedSamples());
-        result.put("lastWriteResult", 0);
-        result.put("writeError", "");
-        AudioDeviceInfo routed = null;
+        result.put("bufferedSamples", LiveMicAudioMixer.bufferedSamples());
+        result.put("mixedFrames", LiveMicAudioMixer.mixedSamples());
+        result.put("droppedSamples", LiveMicAudioMixer.droppedSamples());
+
+        // ExoPlayer owns the actual AudioTrack route. AudioManager.getDevices()
+        // only tells us which outputs are available, not which one is selected.
+        AudioDeviceInfo availableBluetooth = null;
         try {
             AudioManager manager = (AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
             if (manager != null) {
@@ -506,16 +506,16 @@ public class KaraokeMicPlugin extends Plugin {
                             || (android.os.Build.VERSION.SDK_INT >= 31
                                 && (type == AudioDeviceInfo.TYPE_BLE_SPEAKER
                                     || type == AudioDeviceInfo.TYPE_BLE_HEADSET))) {
-                        routed = device;
+                        availableBluetooth = device;
                         break;
                     }
                 }
             }
         } catch (Exception error) {
-            Log.w(TAG, "Could not inspect shared mixer output route", error);
+            Log.w(TAG, "Could not inspect available Bluetooth outputs", error);
         }
-        result.put("routedDeviceType", routed == null ? -1 : routed.getType());
-        result.put("routedDeviceName", routed == null ? "system media route" : routed.getProductName().toString());
+        result.put("availableBluetoothDeviceType", availableBluetooth == null ? -1 : availableBluetooth.getType());
+        result.put("availableBluetoothDeviceName", availableBluetooth == null ? "" : availableBluetooth.getProductName().toString());
         return result;
     }
 
