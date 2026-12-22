@@ -544,6 +544,33 @@ public class KaraokeMicPlugin extends Plugin {
         call.resolve(livePAStatus(livePaRunning));
     }
 
+    /** True when Android currently exposes a Bluetooth media output device. */
+    @PluginMethod
+    public void isBluetoothSpeakerConnected(PluginCall call) {
+        boolean connected = false;
+        try {
+            final AudioManager manager = (AudioManager) getContext()
+                .getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (manager != null) {
+                for (AudioDeviceInfo device : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    final int type = device.getType();
+                    if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            || (android.os.Build.VERSION.SDK_INT >= 31
+                                && (type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                                    || type == AudioDeviceInfo.TYPE_BLE_HEADSET))) {
+                        connected = true;
+                        break;
+                    }
+                }
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Could not inspect Bluetooth media outputs", error);
+        }
+        final JSObject result = new JSObject();
+        result.put("connected", connected);
+        call.resolve(result);
+    }
+
     private JSObject livePAStatus(boolean enabled) {
         final JSObject result = new JSObject();
         final AudioTrack track = livePaTrack;
@@ -581,6 +608,9 @@ public class KaraokeMicPlugin extends Plugin {
     }
 
     private void livePAWriteLoop() {
+        // This is a real-time audio sink. Give it Android's audio scheduling
+        // priority so the instrumental decoder/UI thread cannot starve PA writes.
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
         try {
             while (livePaRunning && running) {
                 final short[] chunk;
@@ -802,6 +832,9 @@ public class KaraokeMicPlugin extends Plugin {
      * profile, and this plugin exists precisely so that nothing does.
      */
     private void readLoop() {
+        // Keep capture delivery on Android's real-time audio scheduling class;
+        // this same reader feeds both the scorer and the independent PA writer.
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
         final int decimateBy = captureRate / MicFrames.TARGET_SAMPLE_RATE;
         final MicFrames.Decimator decimator = decimateBy > 1
             ? new MicFrames.Decimator(decimateBy, 31)

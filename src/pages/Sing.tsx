@@ -109,7 +109,7 @@ import { holdAutoReload } from "@/lib/appVersion";
 import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
-import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume } from "@/lib/nativeMic";
+import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume, isBluetoothSpeakerConnected } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
 import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, addNativeAudioErrorListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
 
@@ -289,7 +289,10 @@ const Sing = () => {
   const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
   const [vocalsEnabled, setVocalsEnabled] = useState(true);
   const [livePAEnabled, setLivePAEnabled] = useState(false);
-  const [livePAVolume, setLivePAVolume] = useState(70);
+  const livePAStartInFlightRef = useRef(false);
+  const livePADismissedForConnectionRef = useRef(false);
+  const bluetoothSpeakerConnectedRef = useRef(false);
+  const livePAStartedForBluetoothRef = useRef(false);
   // Blob URL derived from a single fetch of the vocals stem — drives both the
   // guide Audio element and vocal-activity analysis (Rule 2: one network request).
   const [vocalsBlobUrl, setVocalsBlobUrl] = useState<string | null>(null);
@@ -445,16 +448,15 @@ const Sing = () => {
     [androidNativeAudio, nativeMicOptIn, livePAOptIn],
   );
 
-  // Live PA is intentionally hidden unless explicitly opted into on a native
-  // build with the matching plugin. The nativeMic module owns the one shared
-  // capability probe; this page only uses the result to gate the optional Live PA control.
+  // Probe the native mic on every Android build. Live PA now activates
+  // automatically when a Bluetooth media speaker is connected.
   useEffect(() => {
-    if (!livePAOptIn || !Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform()) return;
     void probeNativeMic().then(info => setNativeMicAvailable(Boolean(info))).catch(() => setNativeMicAvailable(false));
-  }, [livePAOptIn]);
+  }, []);
 
-  // OFF BY DEFAULT, and it stays that way until it has been confirmed on a
-  // real device with a real speaker.
+  // Latency calibration remains opt-in because it downloads and decodes the
+  // instrumental a second time while playback and scoring are active.
   //
   // Latency calibration needs the backing track's loudness envelope, which
   // means downloading the instrumental A SECOND TIME and decoding it — while
@@ -531,6 +533,7 @@ const Sing = () => {
       stopAnalysis();
       setIsPlaying(false);
       setLivePAEnabled(false);
+      livePAStartedForBluetoothRef.current = false;
     }).then(result => {
       if (alive) handle = result;
       else void result.remove();
@@ -1318,35 +1321,116 @@ const Sing = () => {
     else await startAnalysis();
   }, [isMicActive, startAnalysis, stopAnalysis]);
 
-  const toggleLivePA = useCallback(async () => {
-    const next = !livePAEnabled;
+  const enableLivePA = useCallback(async (showToast = false) => {
+    if (livePAEnabled || livePAStartInFlightRef.current || !isMicActive) return;
+    livePAStartInFlightRef.current = true;
     try {
-      if (next) {
-        await setNativeLivePAVolume(livePAVolume / 100);
-        await startNativeLivePA();
-      } else {
+      // Keep the PA at full internal gain. Android's hardware volume buttons
+      // control the shared STREAM_MUSIC output level for both audio tracks.
+      await setNativeLivePAVolume(1);
+      await startNativeLivePA();
+      // The speaker may disconnect while the native start crosses the bridge.
+      // Do not leave an auto-started PA stream running on the phone speaker.
+      if (!showToast && !bluetoothSpeakerConnectedRef.current) {
         await stopNativeLivePA();
+        return;
       }
-      setLivePAEnabled(next);
-      toast({
-        title: next ? 'Live PA on' : 'Live PA off',
-        description: next
-          ? 'Your microphone is being sent to the media speaker. Scoring continues separately.'
-          : 'Microphone scoring and instrumental playback continue.',
-      });
+      setLivePAEnabled(true);
+      livePADismissedForConnectionRef.current = false;
+      livePAStartedForBluetoothRef.current = bluetoothSpeakerConnectedRef.current;
+      if (showToast) {
+        toast({
+          title: 'Live PA on',
+          description: 'Your microphone is amplified alongside the instrumental.',
+        });
+      }
     } catch (error) {
       setLivePAEnabled(false);
-      toast({
-        title: 'Could not change Live PA',
-        description: error instanceof Error ? error.message : 'The speaker output could not be started.',
-        variant: 'destructive',
-      });
+      // Avoid retrying every second against a failing route. A manual retry or
+      // a fresh Bluetooth connection clears this suppression.
+      if (!showToast) livePADismissedForConnectionRef.current = true;
+      if (showToast) {
+        toast({
+          title: 'Could not start Live PA',
+          description: error instanceof Error ? error.message : 'The speaker output could not be started.',
+          variant: 'destructive',
+        });
+      } else {
+        console.warn('[LivePA] Automatic start failed:', error);
+      }
+    } finally {
+      livePAStartInFlightRef.current = false;
     }
-  }, [livePAEnabled, livePAVolume, toast]);
+  }, [livePAEnabled, isMicActive, toast]);
+
+  const toggleLivePA = useCallback(async () => {
+    if (livePAEnabled) {
+      try {
+        await stopNativeLivePA();
+        setLivePAEnabled(false);
+        livePADismissedForConnectionRef.current = true;
+        livePAStartedForBluetoothRef.current = false;
+        toast({ title: 'Live PA off', description: 'Microphone scoring and instrumental playback continue.' });
+      } catch (error) {
+        toast({
+          title: 'Could not stop Live PA',
+          description: error instanceof Error ? error.message : 'Please try again.',
+          variant: 'destructive',
+        });
+      }
+      return;
+    }
+    livePADismissedForConnectionRef.current = false;
+    await enableLivePA(true);
+  }, [livePAEnabled, enableLivePA, toast]);
+
+  // Poll Android's output-device inventory while on the singing screen. This
+  // handles both a speaker already connected on entry and one paired mid-song.
+  useEffect(() => {
+    if (!nativeMicAvailable || !Capacitor.isNativePlatform()) return;
+    let alive = true;
+    const checkBluetoothRoute = async () => {
+      let connected = false;
+      try {
+        connected = await isBluetoothSpeakerConnected();
+      } catch {
+        return;
+      }
+      if (!alive) return;
+
+      if (!connected) {
+        if (bluetoothSpeakerConnectedRef.current) {
+          bluetoothSpeakerConnectedRef.current = false;
+          livePADismissedForConnectionRef.current = false;
+        }
+        // Stop any PA session that was active on this Bluetooth connection,
+        // including the narrow case where disconnect races with startup.
+        if (livePAStartedForBluetoothRef.current) {
+          livePAStartedForBluetoothRef.current = false;
+          try { await stopNativeLivePA(); } catch { /* route is already gone */ }
+          if (alive) setLivePAEnabled(false);
+        }
+        return;
+      }
+
+      bluetoothSpeakerConnectedRef.current = true;
+      if (isMicActive && !livePADismissedForConnectionRef.current && !livePAEnabled) {
+        void enableLivePA(false);
+      }
+    };
+
+    void checkBluetoothRoute();
+    const timer = window.setInterval(() => { void checkBluetoothRoute(); }, 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [nativeMicAvailable, isMicActive, livePAEnabled, enableLivePA]);
 
   useEffect(() => {
     if (isMicActive || !livePAEnabled) return;
     setLivePAEnabled(false);
+    livePAStartedForBluetoothRef.current = false;
     void stopNativeLivePA().catch(() => {});
   }, [isMicActive, livePAEnabled]);
 
@@ -2105,7 +2189,7 @@ const Sing = () => {
           </div>
         )}
 
-        {livePAOptIn && nativeMicAvailable && (
+        {nativeMicAvailable && (
           <div className="flex flex-col gap-2 max-w-4xl mx-auto mt-3">
             <div className="flex items-center justify-between gap-3">
               <Button
@@ -2120,26 +2204,11 @@ const Sing = () => {
                 {livePAEnabled ? "Live PA On" : "Live PA Off"}
               </Button>
               <span className="text-[10px] text-muted-foreground text-right">
-                {isMicActive ? "Audience amplification" : "Start the microphone to use Live PA"}
+                {isMicActive ? "Starts automatically when a Bluetooth speaker connects" : "Start the microphone to enable Live PA"}
               </span>
             </div>
-            <div className="flex items-center gap-3">
-              <Speaker className="w-4 h-4 text-muted-foreground shrink-0" />
-              <Slider
-                value={[livePAVolume]}
-                onValueChange={v => {
-                  setLivePAVolume(v[0]);
-                  void setNativeLivePAVolume(v[0] / 100).catch(error =>
-                    console.warn('[LivePA] Volume update failed:', error));
-                }}
-                max={100} min={0} step={5}
-                disabled={!livePAEnabled}
-                className="flex-1"
-              />
-              <span className="text-[10px] text-muted-foreground w-8 text-right">{livePAVolume}%</span>
-            </div>
             <p className="text-[10px] text-muted-foreground">
-              Bluetooth delay and speaker sound picked up by the microphone may affect the experience.
+              Internal PA gain: 100%. Use your device's volume buttons to control the instrumental and Live PA together.
             </p>
           </div>
         )}
