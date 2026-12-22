@@ -748,33 +748,18 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
       analyser.smoothingTimeConstant = 0.5;
       refAnalyserRef.current = analyser;
 
-      // ANALYSIS-ONLY routing: source → analyser. The analyser does NOT
-      // connect onward to destination at all -- its data is read directly
-      // via getFloatTimeDomainData() in JS, it doesn't need a destination
-      // connection to keep receiving audio.
-      //
-      // FIXED: this used to route the actual reference vocals signal
-      // through a "keepAlive" gain node at 0.00001 (~-100dB) and INTO
-      // destination (speakers) -- not truly silent, just very quiet, and
-      // completely independent of Sing.tsx's own "Vocals On/Off" toggle
-      // (which only controls a separate audio element). Human hearing
-      // picks out vocal/speech content unusually well even at very low
-      // volumes, so this was an audible leak regardless of the toggle
-      // state. The dedicated keepAliveOsc below achieves the same
-      // "keep this AudioContext active" goal some browsers need, using a
-      // genuinely disconnected, silent oscillator that never carries any
-      // real signal -- zero chance of any vocals content reaching
-      // speakers at any gain, ever.
-      const keepAliveOsc = ctx.createOscillator();
-      const keepAliveGain = ctx.createGain();
-      keepAliveGain.gain.value = 0;
-      keepAliveOsc.connect(keepAliveGain);
-      keepAliveGain.connect(ctx.destination);
-      keepAliveOsc.start();
-      refKeepAliveRef.current = keepAliveGain;
+      // Keep the analyser in the destination's pulled audio graph.
+      // A zero-gain node after the analyser makes the browser render the
+      // media-element signal for analysis while guaranteeing silence at the
+      // speakers. A disconnected analyser graph can otherwise read silence.
+      const silentOutput = ctx.createGain();
+      silentOutput.gain.value = 0;
+      silentOutput.connect(ctx.destination);
+      refKeepAliveRef.current = silentOutput;
 
       const source = ctx.createMediaElementSource(audio);
       source.connect(analyser);
+      analyser.connect(silentOutput);
       refSourceRef.current = source;
 
       console.log('[REF] Reference graph connected successfully');

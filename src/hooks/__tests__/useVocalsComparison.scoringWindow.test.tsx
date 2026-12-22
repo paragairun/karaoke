@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act } from 'react';
 import {
-  installAudioMocks, setupHook, noise, tone, plus, audioPermissionsMock,
+  installAudioMocks, setupHook, noise, tone, plus, audioPermissionsMock, state,
 } from './audioHarness';
 
 vi.mock('@/lib/audioPermissions', async () => (await import('./audioHarness')).audioPermissionsMock);
@@ -22,6 +22,10 @@ describe('useVocalsComparison browser scoring path', () => {
     // A normal web visit must use getUserMedia through requestMicrophone().
     expect(audioPermissionsMock.requestMicrophone).toHaveBeenCalledTimes(1);
     expect(audioPermissionsMock.createAudioContext).toHaveBeenCalledTimes(1);
+    // The reference analyser is routed to the destination through a zero-gain
+    // node so browsers render the graph without leaking guide vocals.
+    expect(state.refAnalyserConnectedToSilentOutput).toBe(true);
+    expect(state.refOutputSilenced).toBe(true);
 
     // Learn the room noise, then feed an in-tune singer signal through the
     // browser analyser and verify that the real scoring loop awards points.

@@ -202,6 +202,18 @@ describe('voice detection building blocks', () => {
     expect(nf.voiceThreshold).toBe(VOICE_MIN_LEVEL);
   });
 
+  it('allows a sung voice above a playback-lifted room floor without requiring 4x amplification', () => {
+    const nf = new NoiseFloorTracker();
+    for (let t = 0; t <= 10000; t += 1000 / 60) nf.update(0.23, t);
+
+    // Production browser logs showed floor≈0.23 and voice peaks≈0.37–0.74.
+    // A 4x gate required >0.92 and rejected every frame. Keep a modest level
+    // margin; the independent YIN clarity check remains the voice discriminator.
+    expect(nf.floor).toBeCloseTo(0.23, 2);
+    expect(nf.voiceThreshold).toBeCloseTo(0.345, 2);
+    expect(0.47).toBeGreaterThan(nf.voiceThreshold);
+  });
+
   it(`no score until ${MIN_SCORED_MS / 1000} s of singing has been scored`, () => {
     const s = new SessionScorer();
     run(s, 2.9, 60, () => ({}));

@@ -46,9 +46,9 @@ export const MIN_SCORED_MS = 3000;         // no score until 3 s of real singing
 
 // Voice detection: what counts as "you are singing" (hook uses these).
 export const VOICE_MIN_LEVEL = 0.018;      // absolute floor on the threshold (very quiet rooms)
-export const VOICE_FLOOR_RATIO = 4;        // must be 4x (12 dB) above the room's noise floor; the
-                                           // clarity check below rejects noise, so 20 dB isn't needed
-                                           // (20 dB muted real singers ~16 dB above a humming room)
+export const VOICE_FLOOR_RATIO = 1.5;      // modest margin above the measured floor. Playback and
+                                           // browser mic gain can lift the floor substantially;
+                                           // YIN pitch clarity rejects unpitched background noise.
 export const VOICE_MIN_CLARITY = 0.75;     // (assumption) YIN clarity needed to count as singing;
                                            // noise/typing/clicks are aperiodic and fall below it
 
