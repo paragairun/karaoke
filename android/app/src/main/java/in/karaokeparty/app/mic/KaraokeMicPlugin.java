@@ -619,6 +619,8 @@ public class KaraokeMicPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
+        // An explicit user stop while backgrounded must cancel pending resume.
+        resumeCaptureAfterPause = false;
         stopCapture();
         call.resolve();
     }
