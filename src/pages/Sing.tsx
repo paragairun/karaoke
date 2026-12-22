@@ -107,7 +107,6 @@ import { holdAutoReload } from "@/lib/appVersion";
 import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
-
 import { Link } from "react-router-dom";
 import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, addNativeAudioErrorListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
 
@@ -448,7 +447,7 @@ const Sing = () => {
 
   // Live PA is intentionally hidden unless explicitly opted into on a native
   // build with the matching plugin. The nativeMic module owns the one shared
-  // capability probe; this page only requests it and renders its snapshot.
+  // capability probe; this page only uses the result to gate the optional Live PA control.
   useEffect(() => {
     if (!livePAOptIn || !Capacitor.isNativePlatform()) return;
     void probeNativeMic().then(info => setNativeMicAvailable(Boolean(info))).catch(() => setNativeMicAvailable(false));
