@@ -832,6 +832,9 @@ public class KaraokeMicPlugin extends Plugin {
      * profile, and this plugin exists precisely so that nothing does.
      */
     private void readLoop() {
+        // Keep capture delivery on Android's real-time audio scheduling class;
+        // this same reader feeds both the scorer and the independent PA writer.
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
         final int decimateBy = captureRate / MicFrames.TARGET_SAMPLE_RATE;
         final MicFrames.Decimator decimator = decimateBy > 1
             ? new MicFrames.Decimator(decimateBy, 31)
