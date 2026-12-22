@@ -1209,9 +1209,6 @@ export function useVocalsComparison(options: UseVocalsComparisonOptions = {}) {
     };
   }, [stopAnalysis, teardownReferenceAudio]);
 
-
-  });
-
   return {
     isActive,
     isStarting,
