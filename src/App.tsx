@@ -29,7 +29,7 @@
 //   the router starts, so they keep working.
 // =============================================================================
 
-import { Component, ComponentType, ReactNode, Suspense, lazy } from "react";
+import { Component, ComponentType, ReactNode, Suspense, lazy, createContext, useContext, useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
@@ -44,6 +44,23 @@ import { AndroidPushRegistration } from "@/components/AndroidPushRegistration";
 // ("#access_token=...") don't start with "#/" and are left untouched.
 if (typeof window !== "undefined" && window.location.hash.startsWith("#/")) {
   window.history.replaceState(null, "", window.location.hash.slice(1) + window.location.search);
+}
+
+// Capture native launch flags once, before client-side route changes can drop the query string.
+// The provider remains mounted for the lifetime of the app/WebView session.
+type NativeLaunchOptions = { livePAOptIn: boolean; nativeMicOptIn: boolean };
+const NativeLaunchContext = createContext<NativeLaunchOptions>({ livePAOptIn: false, nativeMicOptIn: false });
+
+export function useNativeLaunchOptions() {
+  return useContext(NativeLaunchContext);
+}
+
+export function NativeLaunchProvider({ children }: { children: ReactNode }) {
+  const [options] = useState<NativeLaunchOptions>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return { livePAOptIn: params.has("livePA"), nativeMicOptIn: params.has("nativeMic") };
+  });
+  return <NativeLaunchContext.Provider value={options}>{children}</NativeLaunchContext.Provider>;
 }
 
 // =============================================================================
@@ -187,8 +204,9 @@ const App = () => (
         <AuthCallbackGate>
           <BrowserRouter>
             <ExitGuard />
-            <Suspense fallback={<PageLoader />}>
-              <Routes>
+            <NativeLaunchProvider>
+              <Suspense fallback={<PageLoader />}>
+                <Routes>
                 <Route path="/"                    element={<Index />} />
                 <Route path="/auth"                element={<Auth />} />
                 <Route path="/sing/:trackId"       element={<Sing />} />
@@ -201,8 +219,9 @@ const App = () => (
                 <Route path="/party/:code/queue"   element={<PartyQueue />} />
                 <Route path="*"                    element={<NotFound />} />
                 <Route path="/privacy" element={<PrivacyPolicy />} />
-              </Routes>
-            </Suspense>
+                </Routes>
+              </Suspense>
+            </NativeLaunchProvider>
           </BrowserRouter>
         </AuthCallbackGate>
       </AuthProvider>
