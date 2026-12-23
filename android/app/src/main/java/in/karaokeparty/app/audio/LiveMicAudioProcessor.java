@@ -11,16 +11,19 @@ import java.nio.ByteBuffer;
 public final class LiveMicAudioProcessor extends BaseAudioProcessor {
     private int channels;
     private int sampleRate;
+    private int encoding;
 
     @Override
     protected AudioFormat onConfigure(AudioFormat inputAudioFormat) {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT
+        if ((inputAudioFormat.encoding != C.ENCODING_PCM_16BIT
+                && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT)
                 || inputAudioFormat.channelCount < 1
                 || inputAudioFormat.sampleRate <= 0) {
             return AudioFormat.NOT_SET;
         }
         channels = inputAudioFormat.channelCount;
         sampleRate = inputAudioFormat.sampleRate;
+        encoding = inputAudioFormat.encoding;
         return inputAudioFormat;
     }
 
@@ -28,7 +31,11 @@ public final class LiveMicAudioProcessor extends BaseAudioProcessor {
     public void queueInput(ByteBuffer inputBuffer) {
         if (!inputBuffer.hasRemaining()) return;
         ByteBuffer outputBuffer = replaceOutputBuffer(inputBuffer.remaining());
-        LiveMicAudioMixer.mix(inputBuffer, outputBuffer, channels, sampleRate);
+        if (encoding == C.ENCODING_PCM_FLOAT) {
+            LiveMicAudioMixer.mixFloat(inputBuffer, outputBuffer, channels, sampleRate);
+        } else {
+            LiveMicAudioMixer.mix(inputBuffer, outputBuffer, channels, sampleRate);
+        }
         outputBuffer.flip();
     }
 }

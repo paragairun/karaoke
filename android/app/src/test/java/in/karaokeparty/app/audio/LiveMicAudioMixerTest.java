@@ -124,4 +124,32 @@ public class LiveMicAudioMixerTest {
         assertEquals(9600, LiveMicAudioMixer.bufferedSamples());
         assertEquals(2400, LiveMicAudioMixer.droppedSamples());
     }
+    @Test public void floatPcmPassesThroughWithIndependentMusicGain() {
+        LiveMicAudioMixer.setMusicVolume(0.5f);
+        LiveMicAudioMixer.setEnabled(false);
+        ByteBuffer input = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        input.putFloat(0.8f).putFloat(-0.8f).flip();
+        LiveMicAudioMixer.mixFloat(input, output, 1, 48000);
+        output.flip();
+        assertEquals(0.4f, output.getFloat(), 0.0001f);
+        assertEquals(-0.4f, output.getFloat(), 0.0001f);
+    }
+
+    @Test public void floatPcmMixesMicrophoneAndClampsWithoutWrapping() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setMusicVolume(1.0f);
+        LiveMicAudioMixer.setVolume(1.0f);
+        short[] mic = new short[8];
+        java.util.Arrays.fill(mic, (short) 30000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+        ByteBuffer input = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 4; i++) input.putFloat(0.5f);
+        input.flip();
+        LiveMicAudioMixer.mixFloat(input, output, 1, 48000);
+        output.flip();
+        for (int i = 0; i < 4; i++) assertEquals(1.0f, output.getFloat(), 0.0001f);
+    }
+
 }

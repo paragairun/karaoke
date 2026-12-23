@@ -80,10 +80,7 @@ public final class LiveMicAudioMixer {
         }
     }
 
-    /**
-     * Mixes one decoded instrumental PCM block into the supplied output block.
-     * Called on ExoPlayer's audio sink thread, so the mic follows its clock.
-     */
+    /** Mixes 16-bit PCM; called on ExoPlayer's audio sink thread. */
     public static synchronized void mix(
             ByteBuffer input, ByteBuffer output, int channels, int outputRate) {
         input.order(ByteOrder.LITTLE_ENDIAN);
@@ -97,6 +94,25 @@ public final class LiveMicAudioMixer {
                 int music = Math.round(input.getShort() * musicVolume);
                 int mixed = Math.round(music + mic * 32767f);
                 output.putShort((short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, mixed)));
+            }
+        }
+        mixedSamples += frames;
+    }
+
+    /** Mixes float PCM in the normalized [-1, 1] range. */
+    public static synchronized void mixFloat(
+            ByteBuffer input, ByteBuffer output, int channels, int outputRate) {
+        input.order(ByteOrder.LITTLE_ENDIAN);
+        output.order(ByteOrder.LITTLE_ENDIAN);
+        final int frames = input.remaining() / (4 * channels);
+        final double step = outputRate > 0 ? (double) MIX_RATE / outputRate : 1d;
+
+        for (int frame = 0; frame < frames; frame++) {
+            float mic = enabled ? nextSample(step) * volume : 0f;
+            for (int channel = 0; channel < channels; channel++) {
+                float music = input.getFloat() * musicVolume;
+                float mixed = Math.max(-1f, Math.min(1f, music + mic));
+                output.putFloat(mixed);
             }
         }
         mixedSamples += frames;
