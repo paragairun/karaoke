@@ -134,8 +134,8 @@ public class LiveMicAudioMixerTest {
         input.putShort((short) 0).putShort((short) 1).flip();
         LiveMicAudioMixer.mix(input, output, 1, 48000);
         output.flip();
-        assertTrue(output.getShort() >= 0);
-        assertTrue(output.getShort() >= 0);
+        assertEquals(0, output.getShort());
+        assertEquals(1, output.getShort());
         assertEquals(4798, LiveMicAudioMixer.bufferedSamples());
     }
     @Test public void livePaMicGainDefaultsToFullScale() {
