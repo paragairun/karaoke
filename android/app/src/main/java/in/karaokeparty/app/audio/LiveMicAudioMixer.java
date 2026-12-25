@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * The capture thread is the sole producer and ExoPlayer's audio thread is the
  * sole consumer. The ring uses sequence counters instead of a shared monitor:
  * neither real-time thread can block waiting for the other while Bluetooth
- * playback is being mixed. The bounded buffer drops the oldest samples on
- * overrun rather than allowing microphone latency to grow without limit.
+ * playback is being mixed. When full, the producer drops incoming samples. Only the consumer advances
+ * the read sequence, preserving strict SPSC ownership without real-time CAS contention.
  */
 public final class LiveMicAudioMixer {
     private static final int MIX_RATE = 48000;
@@ -158,7 +158,7 @@ public final class LiveMicAudioMixer {
         if (available == 1) {
             value = first;
             readFraction = 0;
-            readSequence.compareAndSet(read, read + 1);
+            readSequence.lazySet(read + 1);
             return value;
         }
 
@@ -168,24 +168,19 @@ public final class LiveMicAudioMixer {
         long advance = (long) readFraction;
         readFraction -= advance;
         if (advance > 0) {
-            // The producer may advance readSequence when dropping stale samples.
-            // A failed CAS means it already moved the consumer past this slot.
             long target = Math.min(write, read + advance);
-            readSequence.compareAndSet(read, target);
+            readSequence.lazySet(target);
         }
         return value;
     }
 
-    /** Producer-only append; stale audio is discarded rather than queued indefinitely. */
+    /** Producer-only append. A full ring drops the incoming sample without touching consumer state. */
     private static void append(float value) {
         long write = writeSequence.get();
         long read = readSequence.get();
-        while (write - read >= CAPACITY) {
-            if (readSequence.compareAndSet(read, read + 1)) {
-                droppedSamples.incrementAndGet();
-                break;
-            }
-            read = readSequence.get();
+        if (write - read >= CAPACITY) {
+            droppedSamples.incrementAndGet();
+            return;
         }
         ring[(int) (write % CAPACITY)] = value;
         // Publish the sample only after its slot has been written.
