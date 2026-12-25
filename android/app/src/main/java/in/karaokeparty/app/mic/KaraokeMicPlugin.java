@@ -90,6 +90,7 @@ public class KaraokeMicPlugin extends Plugin {
     private AudioRecord recorder;
     private Thread readerThread;
     private Thread scoringDispatchThread;
+    private volatile boolean scoringDispatchRunning;
     private final ArrayBlockingQueue<ScoreFrame> scoringQueue = new ArrayBlockingQueue<>(8);
     private final AtomicLong droppedScoringFrames = new AtomicLong();
     private volatile boolean running;
@@ -408,6 +409,7 @@ public class KaraokeMicPlugin extends Plugin {
         }
 
         scoringQueue.clear();
+        scoringDispatchRunning = true;
         scoringDispatchThread = new Thread(this::dispatchScoringFrames, "KaraokeScoreBridge");
         scoringDispatchThread.setPriority(Thread.NORM_PRIORITY);
         scoringDispatchThread.start();
@@ -568,6 +570,7 @@ public class KaraokeMicPlugin extends Plugin {
         }
 
         // Stop the bridge worker only after capture has stopped producing frames.
+        scoringDispatchRunning = false;
         final Thread scoreThread = scoringDispatchThread;
         scoringDispatchThread = null;
         if (scoreThread != null) {
@@ -791,7 +794,7 @@ public class KaraokeMicPlugin extends Plugin {
 
     /** Lower-priority worker owns all encoding and Capacitor event delivery. */
     private void dispatchScoringFrames() {
-        while (running || !scoringQueue.isEmpty()) {
+        while (scoringDispatchRunning || !scoringQueue.isEmpty()) {
             try {
                 final ScoreFrame frame = scoringQueue.poll(100, TimeUnit.MILLISECONDS);
                 if (frame == null) continue;
