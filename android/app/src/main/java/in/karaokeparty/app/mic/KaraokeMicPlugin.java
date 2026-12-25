@@ -553,14 +553,6 @@ public class KaraokeMicPlugin extends Plugin {
         stopLivePAInternal();
         running = false;
 
-        final Thread scoreThread = scoringDispatchThread;
-        scoringDispatchThread = null;
-        if (scoreThread != null) {
-            scoreThread.interrupt();
-            try { scoreThread.join(500); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
-
         final Thread thread = readerThread;
         readerThread = null;
         if (thread != null) {
@@ -573,6 +565,15 @@ public class KaraokeMicPlugin extends Plugin {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        }
+
+        // Stop the bridge worker only after capture has stopped producing frames.
+        final Thread scoreThread = scoringDispatchThread;
+        scoringDispatchThread = null;
+        if (scoreThread != null) {
+            scoreThread.interrupt();
+            try { scoreThread.join(1000); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
 
         if (recorder != null) {
@@ -802,7 +803,7 @@ public class KaraokeMicPlugin extends Plugin {
                 if (frame.sequence == 0) notifyProbeTrace("first-pcm-frame-emitted", SystemClock.elapsedRealtime(), "First PCM frame emitted to Capacitor listeners.");
                 notifyListeners("frame", event);
             } catch (InterruptedException interrupted) {
-                if (running) Thread.currentThread().interrupt();
+                // Re-check running/queue state without poisoning the worker interrupt flag.
             } catch (Exception error) {
                 Log.w(TAG, "Scoring frame dispatch failed", error);
             }
