@@ -127,6 +127,7 @@ public final class LiveMicAudioMixer {
         final boolean mixMic = enabled;
         final float micGain = volume;
         final float musicGain = musicVolume;
+        discardPendingSamplesIfRequested();
 
         for (int frame = 0; frame < frames; frame++) {
             float mic = mixMic ? nextSample(step) * micGain : 0f;
