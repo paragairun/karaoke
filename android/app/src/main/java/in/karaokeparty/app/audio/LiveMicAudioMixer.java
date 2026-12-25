@@ -255,9 +255,8 @@ public final class LiveMicAudioMixer {
         mixedSamples.addAndGet(frames);
     }
 
-    // Consumer-thread-only scratch state, copied to/from the block-local cursor.
+    // Consumer-thread-only scratch cursor. readFraction is declared with the other consumer state.
     private static long consumerCursor;
-    private static double readFraction;
 
     private static float nextSample(long cursor, long publishedWrite, double step) {
         if (cursor >= publishedWrite) {
