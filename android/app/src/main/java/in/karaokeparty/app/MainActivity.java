@@ -65,8 +65,9 @@ public class MainActivity extends BridgeActivity {
         // voice path, which forces a connected Bluetooth device onto the
         // hands-free CALL profile. A car head unit then shows a phone-call
         // interface and plays nothing at all. KaraokeMicPlugin uses
-        // AudioRecord with the UNPROCESSED source instead, which never asks
-        // for that path, so media playback stays on A2DP while recording.
+        // AudioRecord with MIC (UNPROCESSED is only a fallback) without
+        // requesting communication mode or Bluetooth SCO, so media playback
+        // can stay on A2DP while recording.
         //
         // The web bundle is loaded live from karaokeparty.in and can be newer
         // than this APK. Android native-player mode requires this plugin and

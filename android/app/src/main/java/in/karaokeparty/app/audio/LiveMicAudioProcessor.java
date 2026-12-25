@@ -1,5 +1,7 @@
 package in.karaokeparty.app.audio;
 
+import android.os.SystemClock;
+
 import androidx.media3.common.C;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.audio.AudioProcessor.AudioFormat;
@@ -30,6 +32,9 @@ public final class LiveMicAudioProcessor extends BaseAudioProcessor {
     @Override
     public void queueInput(ByteBuffer inputBuffer) {
         if (!inputBuffer.hasRemaining()) return;
+        final int bytesPerFrame = (encoding == C.ENCODING_PCM_FLOAT ? 4 : 2) * channels;
+        final int frames = inputBuffer.remaining() / bytesPerFrame;
+        final long startedAt = SystemClock.elapsedRealtimeNanos();
         ByteBuffer outputBuffer = replaceOutputBuffer(inputBuffer.remaining());
         if (encoding == C.ENCODING_PCM_FLOAT) {
             LiveMicAudioMixer.mixFloat(inputBuffer, outputBuffer, channels, sampleRate);
@@ -37,5 +42,8 @@ public final class LiveMicAudioProcessor extends BaseAudioProcessor {
             LiveMicAudioMixer.mix(inputBuffer, outputBuffer, channels, sampleRate);
         }
         outputBuffer.flip();
+        GuidePcmMixer.mix(outputBuffer, channels, sampleRate, encoding);
+        LiveMicAudioMixer.recordProcessorTiming(
+                SystemClock.elapsedRealtimeNanos() - startedAt, frames, sampleRate);
     }
 }

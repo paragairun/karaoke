@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import android.os.SystemClock;
 import in.karaokeparty.app.audio.LiveMicAudioMixer;
+import in.karaokeparty.app.audio.KaraokeAudioPlugin;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -89,9 +90,19 @@ public class KaraokeMicPlugin extends Plugin {
 
     private AudioRecord recorder;
     private Thread readerThread;
+    private Thread scoringProcessingThread;
     private Thread scoringDispatchThread;
+    private volatile boolean scoringProcessingRunning;
     private volatile boolean scoringDispatchRunning;
+    private static final int SCORING_BLOCK_POOL_SIZE = 8;
+    private static final int MAX_CAPTURE_BLOCK_SAMPLES = 768; // 16 ms at 48 kHz
+    // Both queues are SPSC and lock-free: capture must never wait on a queue lock.
+    private final SpscQueue<ScoringBlock> scoringInputQueue =
+        new SpscQueue<>(SCORING_BLOCK_POOL_SIZE);
+    private final SpscQueue<ScoringBlock> freeScoringBlocks =
+        new SpscQueue<>(SCORING_BLOCK_POOL_SIZE);
     private final ArrayBlockingQueue<ScoreFrame> scoringQueue = new ArrayBlockingQueue<>(8);
+    private final AtomicLong droppedScoringBlocks = new AtomicLong();
     private final AtomicLong droppedScoringFrames = new AtomicLong();
     private volatile boolean running;
     /** True only when Activity pause interrupted an active scoring capture. */
@@ -409,14 +420,30 @@ public class KaraokeMicPlugin extends Plugin {
         }
 
         scoringQueue.clear();
+        scoringInputQueue.clear();
+        freeScoringBlocks.clear();
+        for (int i = 0; i < SCORING_BLOCK_POOL_SIZE; i++) {
+            freeScoringBlocks.offer(new ScoringBlock(MAX_CAPTURE_BLOCK_SAMPLES));
+        }
+        droppedScoringBlocks.set(0);
+        droppedScoringFrames.set(0);
+
+        // Scoring has its own lower-priority worker. Capture only copies each
+        // bounded block into a preallocated pool and never runs the FIR or JS bridge.
+        scoringProcessingRunning = true;
+        scoringProcessingThread = new Thread(this::processScoringBlocks, "KaraokeScoreProcess");
+        scoringProcessingThread.setPriority(Thread.NORM_PRIORITY);
+        scoringProcessingThread.start();
+
         scoringDispatchRunning = true;
         scoringDispatchThread = new Thread(this::dispatchScoringFrames, "KaraokeScoreBridge");
         scoringDispatchThread.setPriority(Thread.NORM_PRIORITY);
         scoringDispatchThread.start();
 
         readerThread = new Thread(this::readLoop, "KaraokeMicReader");
-        // This real-time thread only reads, feeds Live PA and queues score frames.
-        // Base64 encoding and Capacitor bridge delivery happen on the worker above.
+        // This real-time thread only reads, feeds Live PA and copies raw blocks
+        // into the lock-free scoring queue. Filtering, framing, Base64 encoding
+        // and Capacitor bridge delivery happen on lower-priority workers.
         readerThread.setPriority(Thread.MAX_PRIORITY);
         readerThread.start();
         notifyProbeTrace("reader-thread-started", startedAt, "KaraokeMicReader thread started.");
@@ -504,6 +531,23 @@ public class KaraokeMicPlugin extends Plugin {
         result.put("bufferedSamples", LiveMicAudioMixer.bufferedSamples());
         result.put("mixedFrames", LiveMicAudioMixer.mixedSamples());
         result.put("droppedSamples", LiveMicAudioMixer.droppedSamples());
+        result.put("droppedScoringBlocks", droppedScoringBlocks.get());
+        result.put("droppedScoringFrames", droppedScoringFrames.get());
+        result.put("mixerUnderrunSamples", LiveMicAudioMixer.underrunSamples());
+        result.put("bufferedMs", LiveMicAudioMixer.bufferedSamples() * 1000.0 / 48000.0);
+        result.put("processorCallbacks", LiveMicAudioMixer.processorCallbacks());
+        final long callbacks = LiveMicAudioMixer.processorCallbacks();
+        result.put("processorAverageNanos", callbacks == 0 ? 0
+            : LiveMicAudioMixer.processorTotalNanos() / callbacks);
+        result.put("processorMaxNanos", LiveMicAudioMixer.processorMaxNanos());
+        result.put("processorOverBudgetCallbacks", LiveMicAudioMixer.processorOverBudgetCallbacks());
+        result.put("lastOutputRate", LiveMicAudioMixer.lastOutputRate());
+        result.put("lastOutputFrames", LiveMicAudioMixer.lastOutputFrames());
+        result.put("audioTrackUnderruns", KaraokeAudioPlugin.getInstrumentalAudioUnderruns());
+        result.put("lastAudioTrackUnderrunBufferBytes", KaraokeAudioPlugin.getLastUnderrunBufferSize());
+        result.put("lastAudioTrackUnderrunBufferMs", KaraokeAudioPlugin.getLastUnderrunBufferSizeMs());
+        result.put("lastAudioTrackUnderrunElapsedSinceFeedMs",
+            KaraokeAudioPlugin.getLastUnderrunElapsedSinceFeedMs());
 
         // ExoPlayer owns the actual AudioTrack route. AudioManager.getDevices()
         // only tells us which outputs are available, not which one is selected.
@@ -569,7 +613,17 @@ public class KaraokeMicPlugin extends Plugin {
             }
         }
 
-        // Stop the bridge worker only after capture has stopped producing frames.
+        // Drain the bounded scoring-input queue after capture stops, then
+        // stop the bridge worker only after scoring has finished producing frames.
+        scoringProcessingRunning = false;
+        final Thread processingThread = scoringProcessingThread;
+        scoringProcessingThread = null;
+        if (processingThread != null) {
+            processingThread.interrupt();
+            try { processingThread.join(1500); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+
         scoringDispatchRunning = false;
         final Thread scoreThread = scoringDispatchThread;
         scoringDispatchThread = null;
@@ -647,14 +701,13 @@ public class KaraokeMicPlugin extends Plugin {
     // ─── The capture itself ──────────────────────────────────────────────────
 
     /**
-     * Opens the recorder, preferring 16 kHz so no resampling is needed.
-     *
-     * Most devices support 16 kHz directly. Those that do not get 48 kHz —
-     * universally supported — and MicFrames.Decimator brings it down, filtering
-     * first so nothing above 8 kHz folds into the voice band.
+     * Opens at 48 kHz first to preserve full-bandwidth microphone audio for
+     * Live PA. The independent scoring branch filters and decimates that signal
+     * to 16 kHz. 16 kHz capture is retained only as a device compatibility
+     * fallback; its PA branch necessarily has reduced bandwidth.
      */
     private AudioRecord openRecorder() {
-        for (int rate : new int[]{ MicFrames.TARGET_SAMPLE_RATE, MicFrames.FALLBACK_CAPTURE_RATE }) {
+        for (int rate : new int[]{ MicFrames.FALLBACK_CAPTURE_RATE, MicFrames.TARGET_SAMPLE_RATE }) {
             final int minBuffer = AudioRecord.getMinBufferSize(
                 rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             if (minBuffer == AudioRecord.ERROR || minBuffer == AudioRecord.ERROR_BAD_VALUE) continue;
@@ -701,23 +754,11 @@ public class KaraokeMicPlugin extends Plugin {
      * profile, and this plugin exists precisely so that nothing does.
      */
     private void readLoop() {
-        // Keep capture delivery on Android's real-time audio scheduling class;
-        // this reader feeds both the scorer and the shared ExoPlayer mixer.
+        // This is the only high-priority capture thread. It reads microphone
+        // PCM, feeds Live PA, and copies raw blocks to a bounded scoring pool.
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
-        final int decimateBy = captureRate / MicFrames.TARGET_SAMPLE_RATE;
-        final MicFrames.Decimator decimator = decimateBy > 1
-            ? new MicFrames.Decimator(decimateBy, 31)
-            : null;
-
-        // Half-hop reads feed Live PA every ~16 ms while scorer events remain
-        // unchanged at the existing 512-sample / 32 ms cadence.
-        final short[] input = new short[(HOP_SAMPLES / 2) * Math.max(1, decimateBy)];
-        final short[] decimated = new short[
-            decimator != null ? decimator.maxOutput(input.length) : input.length];
-        final short[] hop = new short[HOP_SAMPLES];
-
-        int hopFill = 0;
-        long sequence = 0;
+        final short[] input = new short[
+            (HOP_SAMPLES / 2) * Math.max(1, captureRate / MicFrames.TARGET_SAMPLE_RATE)];
         boolean firstReadLogged = false;
 
         while (running) {
@@ -725,41 +766,140 @@ public class KaraokeMicPlugin extends Plugin {
             if (read <= 0) {
                 if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_DEAD_OBJECT) {
                     Log.w(TAG, "Read failed (" + read + "); ending capture");
-                    notifyProbeTrace("audio-read-failed", SystemClock.elapsedRealtime(), "AudioRecord.read returned " + read);
+                    notifyProbeTrace("audio-read-failed", SystemClock.elapsedRealtime(),
+                        "AudioRecord.read returned " + read);
                     break;
                 }
                 continue;
             }
             if (!firstReadLogged) {
                 firstReadLogged = true;
-                notifyProbeTrace("first-audio-read", SystemClock.elapsedRealtime(), "AudioRecord delivered first " + read + " samples.");
+                notifyProbeTrace("first-audio-read", SystemClock.elapsedRealtime(),
+                    "AudioRecord delivered first " + read + " samples.");
             }
 
-            // PA receives the unfiltered microphone block before scoring's
-            // decimation. This only resamples/appends to the bounded PCM ring;
-            // no speaker write or Bluetooth wait is allowed on the capture thread.
+            // Full-rate PA delivery is the capture thread's primary consumer.
             enqueueLivePA(input, read);
+            // Scoring receives a copy from a fixed pool. If scoring falls
+            // behind, this block is dropped rather than delaying live audio.
+            enqueueScoringBlock(input, read);
+        }
 
-            // Level comes from the FULL-RATE block, before any filtering, so
-            // it reflects what the microphone actually heard rather than what
-            // survived the low-pass.
-            final double blockRms = MicFrames.rms(input, read);
+        Log.i(TAG, "Reader thread finished");
+        notifyProbeTrace("reader-thread-finished", SystemClock.elapsedRealtime(),
+            "AudioRecord reader thread exited.");
+    }
 
-            final int count = decimator != null
-                ? decimator.process(input, read, decimated)
-                : copyInto(input, read, decimated);
+    private void enqueueScoringBlock(short[] samples, int count) {
+        final ScoringBlock block = freeScoringBlocks.poll();
+        if (block == null) {
+            droppedScoringBlocks.incrementAndGet();
+            return;
+        }
+        block.count = Math.min(count, block.samples.length);
+        System.arraycopy(samples, 0, block.samples, 0, block.count);
+        if (!scoringInputQueue.offer(block)) {
+            // With an eight-block pool and an eight-slot input queue this is
+            // unreachable unless queue ownership/invariants are broken. Do
+            // not put the block into the reverse SPSC queue from a second producer.
+            droppedScoringBlocks.incrementAndGet();
+            Log.e(TAG, "Scoring SPSC queue invariant violated; block discarded");
+        }
+    }
 
-            for (int i = 0; i < count; i++) {
-                hop[hopFill++] = decimated[i];
-                if (hopFill == HOP_SAMPLES) {
-                    emitFrame(hop, HOP_SAMPLES, blockRms, sequence++);
-                    hopFill = 0;
+    /** Lower-priority signal-processing worker; it never participates in Live PA. */
+    private void processScoringBlocks() {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
+        final int decimateBy = captureRate / MicFrames.TARGET_SAMPLE_RATE;
+        final MicFrames.Decimator decimator = decimateBy > 1
+            ? new MicFrames.Decimator(decimateBy, 31)
+            : null;
+        final short[] decimated = new short[
+            decimator != null ? decimator.maxOutput(MAX_CAPTURE_BLOCK_SAMPLES)
+                : MAX_CAPTURE_BLOCK_SAMPLES];
+        final short[] hop = new short[HOP_SAMPLES];
+
+        int hopFill = 0;
+        long sequence = 0;
+        while (scoringProcessingRunning || !scoringInputQueue.isEmpty()) {
+            final ScoringBlock block;
+            block = scoringInputQueue.poll();
+            if (block == null) {
+                try { Thread.sleep(1); }
+                catch (InterruptedException interrupted) {
+                    // Re-check queue and running state; capture never waits here.
                 }
+                continue;
+            }
+
+            try {
+                final double blockRms = MicFrames.rms(block.samples, block.count);
+                final int count = decimator != null
+                    ? decimator.process(block.samples, block.count, decimated)
+                    : copyInto(block.samples, block.count, decimated);
+
+                for (int i = 0; i < count; i++) {
+                    hop[hopFill++] = decimated[i];
+                    if (hopFill == HOP_SAMPLES) {
+                        emitFrame(hop, HOP_SAMPLES, blockRms, sequence++);
+                        hopFill = 0;
+                    }
+                }
+            } finally {
+                freeScoringBlocks.offer(block);
             }
         }
 
-        Log.i(TAG, "Reader thread finished after " + sequence + " frames");
-        notifyProbeTrace("reader-thread-finished", SystemClock.elapsedRealtime(), "Reader thread exited after " + sequence + " frames.");
+        Log.i(TAG, "Scoring processor finished after " + sequence + " frames");
+    }
+
+    private static final class ScoringBlock {
+        final short[] samples;
+        int count;
+        ScoringBlock(int capacity) { samples = new short[capacity]; }
+    }
+
+    /** Minimal bounded single-producer/single-consumer queue; offer/poll never lock. */
+    private static final class SpscQueue<T> {
+        private final Object[] items;
+        private final int capacity;
+        private final AtomicLong readSequence = new AtomicLong();
+        private final AtomicLong writeSequence = new AtomicLong();
+
+        SpscQueue(int capacity) {
+            this.capacity = capacity;
+            this.items = new Object[capacity];
+        }
+
+        boolean offer(T value) {
+            final long write = writeSequence.get();
+            final long read = readSequence.get();
+            if (write - read >= capacity) return false;
+            items[(int) (write % capacity)] = value;
+            writeSequence.lazySet(write + 1);
+            return true;
+        }
+
+        @SuppressWarnings("unchecked")
+        T poll() {
+            final long read = readSequence.get();
+            if (read >= writeSequence.get()) return null;
+            final int index = (int) (read % capacity);
+            final T value = (T) items[index];
+            items[index] = null;
+            readSequence.lazySet(read + 1);
+            return value;
+        }
+
+        boolean isEmpty() {
+            return readSequence.get() >= writeSequence.get();
+        }
+
+        void clear() {
+            while (poll() != null) { /* drain before the next session */ }
+            readSequence.set(0);
+            writeSequence.set(0);
+        }
     }
 
     private static int copyInto(short[] src, int count, short[] dest) {
@@ -778,7 +918,7 @@ public class KaraokeMicPlugin extends Plugin {
         }
     }
 
-    /** Capture-thread handoff: bounded, non-blocking and independent of the JS bridge. */
+    /** Scoring-worker handoff: bounded, non-blocking and independent of the capture thread. */
     private void emitFrame(short[] samples, int count, double rms, long sequence) {
         final short[] ownedSamples = new short[count];
         System.arraycopy(samples, 0, ownedSamples, 0, count);
@@ -786,9 +926,8 @@ public class KaraokeMicPlugin extends Plugin {
         if (!scoringQueue.offer(frame)) {
             // Scoring may lose an old frame under sustained bridge overload, but
             // Live PA capture must never wait for score delivery.
-            scoringQueue.poll();
+            if (scoringQueue.poll() != null) droppedScoringFrames.incrementAndGet();
             if (!scoringQueue.offer(frame)) droppedScoringFrames.incrementAndGet();
-            else droppedScoringFrames.incrementAndGet();
         }
     }
 
