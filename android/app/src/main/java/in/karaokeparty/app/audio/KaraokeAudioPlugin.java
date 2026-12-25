@@ -14,9 +14,12 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
+
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -48,6 +51,18 @@ public final class KaraokeAudioPlugin extends Plugin {
     private float guideVolume = 0.30f;
     private boolean guideEnabled;
     private boolean released;
+
+    private static final AtomicLong instrumentalAudioUnderruns = new AtomicLong();
+    private static volatile int lastUnderrunBufferSize;
+    private static volatile long lastUnderrunBufferSizeMs;
+    private static volatile long lastUnderrunElapsedSinceFeedMs;
+
+    public static long getInstrumentalAudioUnderruns() {
+        return instrumentalAudioUnderruns.get();
+    }
+    public static int getLastUnderrunBufferSize() { return lastUnderrunBufferSize; }
+    public static long getLastUnderrunBufferSizeMs() { return lastUnderrunBufferSizeMs; }
+    public static long getLastUnderrunElapsedSinceFeedMs() { return lastUnderrunElapsedSinceFeedMs; }
 
     private final Runnable syncGuide = new Runnable() {
         @Override public void run() {
@@ -98,6 +113,23 @@ public final class KaraokeAudioPlugin extends Plugin {
         }
         player.setAudioAttributes(attributes, manageAudioFocus);
         player.setHandleAudioBecomingNoisy(true);
+        if (manageAudioFocus) {
+            // ExoPlayer reports actual AudioTrack starvation separately from
+            // microphone-ring starvation. Keep this counter on the native side.
+            player.addAnalyticsListener(new AnalyticsListener() {
+                @Override
+                public void onAudioUnderrun(
+                        EventTime eventTime,
+                        int bufferSize,
+                        long bufferSizeMs,
+                        long elapsedSinceLastFeedMs) {
+                    instrumentalAudioUnderruns.incrementAndGet();
+                    lastUnderrunBufferSize = bufferSize;
+                    lastUnderrunBufferSizeMs = bufferSizeMs;
+                    lastUnderrunElapsedSinceFeedMs = elapsedSinceLastFeedMs;
+                }
+            });
+        }
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int state) { notifyPlaybackState(); }
             @Override public void onIsPlayingChanged(boolean isPlaying) { notifyPlaybackState(); }
@@ -135,6 +167,11 @@ public final class KaraokeAudioPlugin extends Plugin {
         main.post(() -> {
             try {
                 ensurePlayers();
+                instrumentalAudioUnderruns.set(0);
+                lastUnderrunBufferSize = 0;
+                lastUnderrunBufferSizeMs = 0;
+                lastUnderrunElapsedSinceFeedMs = 0;
+                LiveMicAudioMixer.resetPerformanceStats();
                 instrumental.pause();
                 guide.pause();
                 instrumentalUrl = backing;
@@ -273,6 +310,10 @@ public final class KaraokeAudioPlugin extends Plugin {
         result.put("instrumentalVolume", instrumentalVolume);
         result.put("guideVolume", guideVolume);
         result.put("outputDevices", describeOutputs());
+        result.put("instrumentalAudioUnderruns", instrumentalAudioUnderruns.get());
+        result.put("lastUnderrunBufferSize", lastUnderrunBufferSize);
+        result.put("lastUnderrunBufferSizeMs", lastUnderrunBufferSizeMs);
+        result.put("lastUnderrunElapsedSinceFeedMs", lastUnderrunElapsedSinceFeedMs);
         return result;
     }
 

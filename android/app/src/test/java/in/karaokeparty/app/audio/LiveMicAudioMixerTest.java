@@ -138,6 +138,59 @@ public class LiveMicAudioMixerTest {
         assertEquals(1, output.getShort());
         assertEquals(4798, LiveMicAudioMixer.bufferedSamples());
     }
+    @Test public void emptyCaptureQueueCountsMicUnderrunFramesWithoutBlockingMusic() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setMusicVolume(1.0f);
+        ByteBuffer input = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 8; i++) input.putShort((short) 2400);
+        input.flip();
+
+        LiveMicAudioMixer.mix(input, output, 1, 48000);
+        output.flip();
+
+        for (int i = 0; i < 8; i++) assertEquals(2400, output.getShort());
+        assertEquals(8, LiveMicAudioMixer.underrunSamples());
+    }
+
+    @Test public void processorTimingRecordsBlockBudgetOverruns() {
+        LiveMicAudioMixer.recordProcessorTiming(3_000_000L, 96, 48000);
+        LiveMicAudioMixer.recordProcessorTiming(1_000_000L, 96, 48000);
+
+        assertEquals(2, LiveMicAudioMixer.processorCallbacks());
+        assertEquals(2_000_000L, LiveMicAudioMixer.processorTotalNanos());
+        assertEquals(3_000_000L, LiveMicAudioMixer.processorMaxNanos());
+        assertEquals(1, LiveMicAudioMixer.processorOverBudgetCallbacks());
+        assertEquals(48000, LiveMicAudioMixer.lastOutputRate());
+        assertEquals(96, LiveMicAudioMixer.lastOutputFrames());
+    }
+
+    @Test public void fullRateCapturePreservesSampleSequenceWithoutUpsampling() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setVolume(1.0f);
+        LiveMicAudioMixer.setMusicVolume(0.0f);
+        short[] mic = {0, 8192, -8192, 4096};
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+
+        ByteBuffer music = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        music.putShort((short) 0).putShort((short) 0).putShort((short) 0).putShort((short) 0).flip();
+        LiveMicAudioMixer.mix(music, output, 1, 48000);
+        output.flip();
+
+        for (short expected : mic) assertEquals(expected, output.getShort());
+    }
+
+    @Test public void fullRateCaptureIsPublishedAsOneBoundedBlock() {
+        LiveMicAudioMixer.setEnabled(true);
+        short[] mic = new short[768];
+        java.util.Arrays.fill(mic, (short) 6000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+
+        assertEquals(768, LiveMicAudioMixer.bufferedSamples());
+        assertEquals(0, LiveMicAudioMixer.droppedSamples());
+    }
+
     @Test public void livePaMicGainDefaultsToFullScale() {
         assertEquals(1.0f, LiveMicAudioMixer.getVolume(), 0.0001f);
     }
