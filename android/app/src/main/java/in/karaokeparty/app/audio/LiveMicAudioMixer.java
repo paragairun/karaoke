@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * The capture thread is the sole producer and ExoPlayer's audio thread is the
  * sole consumer. The ring uses sequence counters instead of a shared monitor:
  * neither real-time thread can block waiting for the other while Bluetooth
- * playback is being mixed. The bounded buffer drops the oldest samples on
- * overrun rather than allowing microphone latency to grow without limit.
+ * playback is being mixed. When full, the producer drops incoming samples. Only the consumer advances
+ * the read sequence, preserving strict SPSC ownership without real-time CAS contention.
  */
 public final class LiveMicAudioMixer {
     private static final int MIX_RATE = 48000;
@@ -32,19 +32,15 @@ public final class LiveMicAudioMixer {
     private static double readFraction;
 
     private static volatile boolean enabled;
+    private static volatile boolean discardRequested;
     private static volatile float volume = 1.0f;
     private static volatile float musicVolume = 0.45f;
 
     private LiveMicAudioMixer() {}
 
     public static void setEnabled(boolean value) {
-        if (!value) {
-            enabled = false;
-            clearBuffer();
-        } else {
-            clearBuffer();
-            enabled = true;
-        }
+        if (!value) discardRequested = true;
+        enabled = value;
     }
 
     public static boolean isEnabled() { return enabled; }
@@ -108,6 +104,7 @@ public final class LiveMicAudioMixer {
         final boolean mixMic = enabled;
         final float micGain = volume;
         final float musicGain = musicVolume;
+        discardPendingSamplesIfRequested();
 
         for (int frame = 0; frame < frames; frame++) {
             float mic = mixMic ? nextSample(step) * micGain : 0f;
@@ -130,6 +127,7 @@ public final class LiveMicAudioMixer {
         final boolean mixMic = enabled;
         final float micGain = volume;
         final float musicGain = musicVolume;
+        discardPendingSamplesIfRequested();
 
         for (int frame = 0; frame < frames; frame++) {
             float mic = mixMic ? nextSample(step) * micGain : 0f;
@@ -140,6 +138,15 @@ public final class LiveMicAudioMixer {
             }
         }
         mixedSamples.addAndGet(frames);
+    }
+
+    /** Consumer-only discard; control and producer threads never mutate readSequence. */
+    private static void discardPendingSamplesIfRequested() {
+        if (discardRequested) {
+            readSequence.lazySet(writeSequence.get());
+            readFraction = 0;
+            discardRequested = false;
+        }
     }
 
     /** Consumer-only read. An empty ring contributes silence without blocking. */
@@ -158,7 +165,7 @@ public final class LiveMicAudioMixer {
         if (available == 1) {
             value = first;
             readFraction = 0;
-            readSequence.compareAndSet(read, read + 1);
+            readSequence.lazySet(read + 1);
             return value;
         }
 
@@ -168,30 +175,26 @@ public final class LiveMicAudioMixer {
         long advance = (long) readFraction;
         readFraction -= advance;
         if (advance > 0) {
-            // The producer may advance readSequence when dropping stale samples.
-            // A failed CAS means it already moved the consumer past this slot.
             long target = Math.min(write, read + advance);
-            readSequence.compareAndSet(read, target);
+            readSequence.lazySet(target);
         }
         return value;
     }
 
-    /** Producer-only append; stale audio is discarded rather than queued indefinitely. */
+    /** Producer-only append. A full ring drops the incoming sample without touching consumer state. */
     private static void append(float value) {
         long write = writeSequence.get();
         long read = readSequence.get();
-        while (write - read >= CAPACITY) {
-            if (readSequence.compareAndSet(read, read + 1)) {
-                droppedSamples.incrementAndGet();
-                break;
-            }
-            read = readSequence.get();
+        if (write - read >= CAPACITY) {
+            droppedSamples.incrementAndGet();
+            return;
         }
         ring[(int) (write % CAPACITY)] = value;
         // Publish the sample only after its slot has been written.
         writeSequence.lazySet(write + 1);
     }
 
+    /** Test-only reset; call only after producer and consumer threads have stopped. */
     private static void clearBuffer() {
         long write = writeSequence.get();
         readSequence.set(write);
@@ -208,6 +211,7 @@ public final class LiveMicAudioMixer {
         droppedSamples.set(0);
         mixedSamples.set(0);
         underrunSamples.set(0);
+        discardRequested = false;
         writeSequence.set(0);
         readSequence.set(0);
         clearBuffer();

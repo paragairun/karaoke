@@ -111,18 +111,32 @@ public class LiveMicAudioMixerTest {
         LiveMicAudioMixer.offer(mic, mic.length, 48000);
         assertEquals(20, LiveMicAudioMixer.bufferedSamples());
         LiveMicAudioMixer.setEnabled(false);
+        ByteBuffer drainInput = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer drainOutput = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+        drainInput.putShort((short) 0).putShort((short) 0).flip();
+        LiveMicAudioMixer.mix(drainInput, drainOutput, 1, 48000);
         assertEquals(0, LiveMicAudioMixer.bufferedSamples());
         LiveMicAudioMixer.setEnabled(true);
         assertEquals(0, LiveMicAudioMixer.bufferedSamples());
     }
 
-    @Test public void overrunDropsOldSamplesInsteadOfGrowingLatency() {
+    @Test public void overrunDropsIncomingSamplesWithoutAdvancingConsumerSequence() {
         LiveMicAudioMixer.setEnabled(true);
         short[] mic = new short[12000];
-        java.util.Arrays.fill(mic, (short) 1000);
+        for (int i = 0; i < mic.length; i++) mic[i] = (short) (i % 30000);
         LiveMicAudioMixer.offer(mic, mic.length, 48000);
         assertEquals(4800, LiveMicAudioMixer.bufferedSamples());
         assertEquals(7200, LiveMicAudioMixer.droppedSamples());
+
+        // The oldest 100 ms remains intact; the producer never evicts it.
+        ByteBuffer input = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+        input.putShort((short) 0).putShort((short) 1).flip();
+        LiveMicAudioMixer.mix(input, output, 1, 48000);
+        output.flip();
+        assertEquals(0, output.getShort());
+        assertEquals(1, output.getShort());
+        assertEquals(4798, LiveMicAudioMixer.bufferedSamples());
     }
     @Test public void livePaMicGainDefaultsToFullScale() {
         assertEquals(1.0f, LiveMicAudioMixer.getVolume(), 0.0001f);
