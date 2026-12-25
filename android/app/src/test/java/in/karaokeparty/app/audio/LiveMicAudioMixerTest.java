@@ -156,4 +156,38 @@ public class LiveMicAudioMixerTest {
         for (int i = 0; i < 4; i++) assertEquals(1.0f, output.getFloat(), 0.0001f);
     }
 
+
+    @Test public void concurrentCaptureAndBluetoothMixingStayBoundedWithoutSharedMonitor() throws Exception {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setMusicVolume(1.0f);
+        final short[] mic = new short[256];
+        java.util.Arrays.fill(mic, (short) 3000);
+        final java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+
+        Thread capture = new Thread(() -> {
+            try { start.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+            for (int i = 0; i < 4000; i++) LiveMicAudioMixer.offer(mic, mic.length, 48000);
+        });
+        Thread playback = new Thread(() -> {
+            try { start.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+            for (int i = 0; i < 4000; i++) {
+                ByteBuffer input = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+                ByteBuffer output = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+                for (int sample = 0; sample < 256; sample++) input.putShort((short) 1000);
+                input.flip();
+                LiveMicAudioMixer.mix(input, output, 1, 48000);
+            }
+        });
+
+        capture.start();
+        playback.start();
+        start.countDown();
+        capture.join(5000);
+        playback.join(5000);
+
+        assertTrue("Capture producer must not stall behind playback mixing", !capture.isAlive());
+        assertTrue("Playback consumer must complete its audio blocks", !playback.isAlive());
+        assertTrue(LiveMicAudioMixer.bufferedSamples() <= 4800);
+        assertEquals(4000L * 256L, LiveMicAudioMixer.mixedSamples());
+    }
 }
