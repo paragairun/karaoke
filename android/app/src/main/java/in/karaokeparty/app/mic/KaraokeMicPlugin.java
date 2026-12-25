@@ -7,6 +7,9 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.util.Log;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import android.os.SystemClock;
 import in.karaokeparty.app.audio.LiveMicAudioMixer;
 
@@ -86,6 +89,10 @@ public class KaraokeMicPlugin extends Plugin {
 
     private AudioRecord recorder;
     private Thread readerThread;
+    private Thread scoringDispatchThread;
+    private volatile boolean scoringDispatchRunning;
+    private final ArrayBlockingQueue<ScoreFrame> scoringQueue = new ArrayBlockingQueue<>(8);
+    private final AtomicLong droppedScoringFrames = new AtomicLong();
     private volatile boolean running;
     /** True only when Activity pause interrupted an active scoring capture. */
     private volatile boolean resumeCaptureAfterPause;
@@ -401,9 +408,15 @@ public class KaraokeMicPlugin extends Plugin {
             return;
         }
 
+        scoringQueue.clear();
+        scoringDispatchRunning = true;
+        scoringDispatchThread = new Thread(this::dispatchScoringFrames, "KaraokeScoreBridge");
+        scoringDispatchThread.setPriority(Thread.NORM_PRIORITY);
+        scoringDispatchThread.start();
+
         readerThread = new Thread(this::readLoop, "KaraokeMicReader");
-        // Audio capture that misses its deadline drops frames the scorer needs,
-        // and this thread does nothing but read, filter and hand off.
+        // This real-time thread only reads, feeds Live PA and queues score frames.
+        // Base64 encoding and Capacitor bridge delivery happen on the worker above.
         readerThread.setPriority(Thread.MAX_PRIORITY);
         readerThread.start();
         notifyProbeTrace("reader-thread-started", startedAt, "KaraokeMicReader thread started.");
@@ -554,6 +567,16 @@ public class KaraokeMicPlugin extends Plugin {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        }
+
+        // Stop the bridge worker only after capture has stopped producing frames.
+        scoringDispatchRunning = false;
+        final Thread scoreThread = scoringDispatchThread;
+        scoringDispatchThread = null;
+        if (scoreThread != null) {
+            scoreThread.interrupt();
+            try { scoreThread.join(1000); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
 
         if (recorder != null) {
@@ -744,16 +767,49 @@ public class KaraokeMicPlugin extends Plugin {
         return count;
     }
 
+    private static final class ScoreFrame {
+        final short[] samples;
+        final double rms;
+        final long sequence;
+        ScoreFrame(short[] samples, double rms, long sequence) {
+            this.samples = samples;
+            this.rms = rms;
+            this.sequence = sequence;
+        }
+    }
+
+    /** Capture-thread handoff: bounded, non-blocking and independent of the JS bridge. */
     private void emitFrame(short[] samples, int count, double rms, long sequence) {
-        final JSObject event = new JSObject();
-        event.put("pcm", MicFrames.encodeBase64LE(samples, count));
-        event.put("rms", rms);
-        event.put("seq", sequence);
-        event.put("sampleRate", MicFrames.TARGET_SAMPLE_RATE);
-        // notifyListeners marshals onto the bridge itself, so calling it from
-        // the reader thread is safe and keeps the audio path off the main
-        // thread, where a dropped frame would be a dropped score.
-        if (sequence == 0) notifyProbeTrace("first-pcm-frame-emitted", SystemClock.elapsedRealtime(), "First PCM frame emitted to Capacitor listeners.");
-        notifyListeners("frame", event);
+        final short[] ownedSamples = new short[count];
+        System.arraycopy(samples, 0, ownedSamples, 0, count);
+        final ScoreFrame frame = new ScoreFrame(ownedSamples, rms, sequence);
+        if (!scoringQueue.offer(frame)) {
+            // Scoring may lose an old frame under sustained bridge overload, but
+            // Live PA capture must never wait for score delivery.
+            scoringQueue.poll();
+            if (!scoringQueue.offer(frame)) droppedScoringFrames.incrementAndGet();
+            else droppedScoringFrames.incrementAndGet();
+        }
+    }
+
+    /** Lower-priority worker owns all encoding and Capacitor event delivery. */
+    private void dispatchScoringFrames() {
+        while (scoringDispatchRunning || !scoringQueue.isEmpty()) {
+            try {
+                final ScoreFrame frame = scoringQueue.poll(100, TimeUnit.MILLISECONDS);
+                if (frame == null) continue;
+                final JSObject event = new JSObject();
+                event.put("pcm", MicFrames.encodeBase64LE(frame.samples, frame.samples.length));
+                event.put("rms", frame.rms);
+                event.put("seq", frame.sequence);
+                event.put("sampleRate", MicFrames.TARGET_SAMPLE_RATE);
+                if (frame.sequence == 0) notifyProbeTrace("first-pcm-frame-emitted", SystemClock.elapsedRealtime(), "First PCM frame emitted to Capacitor listeners.");
+                notifyListeners("frame", event);
+            } catch (InterruptedException interrupted) {
+                // Re-check running/queue state without poisoning the worker interrupt flag.
+            } catch (Exception error) {
+                Log.w(TAG, "Scoring frame dispatch failed", error);
+            }
+        }
     }
 }
