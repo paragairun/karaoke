@@ -32,19 +32,15 @@ public final class LiveMicAudioMixer {
     private static double readFraction;
 
     private static volatile boolean enabled;
+    private static volatile boolean discardRequested;
     private static volatile float volume = 1.0f;
     private static volatile float musicVolume = 0.45f;
 
     private LiveMicAudioMixer() {}
 
     public static void setEnabled(boolean value) {
-        if (!value) {
-            enabled = false;
-            clearBuffer();
-        } else {
-            clearBuffer();
-            enabled = true;
-        }
+        if (enabled != value) discardRequested = true;
+        enabled = value;
     }
 
     public static boolean isEnabled() { return enabled; }
@@ -108,6 +104,7 @@ public final class LiveMicAudioMixer {
         final boolean mixMic = enabled;
         final float micGain = volume;
         final float musicGain = musicVolume;
+        discardPendingSamplesIfRequested();
 
         for (int frame = 0; frame < frames; frame++) {
             float mic = mixMic ? nextSample(step) * micGain : 0f;
@@ -140,6 +137,15 @@ public final class LiveMicAudioMixer {
             }
         }
         mixedSamples.addAndGet(frames);
+    }
+
+    /** Consumer-only discard; control and producer threads never mutate readSequence. */
+    private static void discardPendingSamplesIfRequested() {
+        if (discardRequested) {
+            readSequence.lazySet(writeSequence.get());
+            readFraction = 0;
+            discardRequested = false;
+        }
     }
 
     /** Consumer-only read. An empty ring contributes silence without blocking. */
@@ -187,6 +193,7 @@ public final class LiveMicAudioMixer {
         writeSequence.lazySet(write + 1);
     }
 
+    /** Test-only reset; call only after producer and consumer threads have stopped. */
     private static void clearBuffer() {
         long write = writeSequence.get();
         readSequence.set(write);
