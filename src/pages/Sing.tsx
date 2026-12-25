@@ -685,6 +685,11 @@ const Sing = () => {
     if (cachedHandoffTrackIdRef.current === track.id) return;
     if (separationTriggeredRef.current === track.audioUrl) return;
     separationTriggeredRef.current = track.audioUrl;
+    // A refresh destroys the in-memory separation timer. Start a fresh
+    // page-local clock (or join the existing same-tab request's real start)
+    // so the wait screen has a live progress baseline after reload.
+    separationStartedAtRef.current = getInFlightSeparationStart(track.id) ?? Date.now();
+    setSeparationStartedAt(separationStartedAtRef.current);
     loadFromCache(track.audioUrl, 'fast', track.id, {
       title: track.title,
       artist: track.artist,

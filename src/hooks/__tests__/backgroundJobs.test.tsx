@@ -49,6 +49,17 @@ describe('background separation jobs', () => {
     expect(calls).toHaveLength(1); expect(calls[0]).toMatchObject({ action: 'separate', async: true, trackId: 't1' });
   });
 
+  it('does not leave the wait screen processing forever when the initial edge request hangs', async () => {
+    script = [() => new Promise<Reply>(() => {})];
+    const h = await mount(); let p: Promise<any>;
+    await act(async () => { p = h.get().separateVocals('https://a', 'fast', 't-timeout'); });
+    await runFor(120_001);
+    let res: any; await act(async () => { res = await p!; });
+    expect(res).toBeNull();
+    expect(h.get().isProcessing).toBe(false);
+    expect(h.get().error).toContain('did not respond');
+  });
+
   it('job: polls status every 3 s until done, returns URLs and melody', async () => {
     script = [processing, ok({ status: 'processing' }), ok({ status: 'processing' }), ok(DONE)];
     const h = await mount(); let res: any;
