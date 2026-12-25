@@ -12,7 +12,7 @@ import java.nio.ByteOrder;
  */
 public final class LiveMicAudioMixer {
     private static final int MIX_RATE = 48000;
-    private static final int CAPACITY = 9600; // 200 ms at 48 kHz
+    private static final int CAPACITY = 4800; // 100 ms at 48 kHz; bound stale mic audio
     private static final float[] ring = new float[CAPACITY];
 
     private static int readIndex;
@@ -22,7 +22,7 @@ public final class LiveMicAudioMixer {
     private static boolean hasPreviousInput;
     private static double readFraction;
     private static boolean enabled;
-    private static float volume = 0.90f;
+    private static float volume = 1.0f;
     private static float musicVolume = 0.45f;
     private static long droppedSamples;
     private static long mixedSamples;
@@ -165,7 +165,7 @@ public final class LiveMicAudioMixer {
     /** Package-visible test reset; no production caller should need this. */
     static synchronized void resetForTest() {
         enabled = false;
-        volume = 0.90f;
+        volume = 1.0f;
         musicVolume = 0.45f;
         droppedSamples = 0;
         mixedSamples = 0;

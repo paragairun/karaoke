@@ -109,7 +109,7 @@ import { holdAutoReload } from "@/lib/appVersion";
 import { setNativeCastMedia, openNativeCastDialog, addCastSessionListener, addCastErrorListener } from "@/lib/nativeCast";
 import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
-import { probeNativeMic, startNativeLivePA, stopNativeLivePA, setNativeLivePAVolume, isBluetoothSpeakerConnected } from "@/lib/nativeMic";
+import { probeNativeMic, startNativeLivePA, stopNativeLivePA, isBluetoothSpeakerConnected } from "@/lib/nativeMic";
 import { Link } from "react-router-dom";
 import { isNativeAudioPlatform, loadNativeAudio, playNativeAudio, pauseNativeAudio, seekNativeAudio, setNativeAudioVolumes, setNativeGuideEnabled, getNativeAudioStatus, addNativeAudioStateListener, addNativeAudioErrorListener, unloadNativeAudio, type NativeAudioStatus } from "@/lib/nativeAudio";
 
@@ -289,7 +289,6 @@ const Sing = () => {
   const [vocalsVolume, setVocalsVolume] = useState(DEFAULT_VOCALS_VOLUME);
   const [vocalsEnabled, setVocalsEnabled] = useState(true);
   const [instrumentalVolume, setInstrumentalVolume] = useState(45);
-  const [livePAVolume, setLivePAVolume] = useState(90);
   const [livePAEnabled, setLivePAEnabled] = useState(false);
   const livePAStartInFlightRef = useRef(false);
   const livePADismissedForConnectionRef = useRef(false);
@@ -1006,13 +1005,6 @@ const Sing = () => {
     void setNativeGuideEnabled(vocalsEnabled && vocalsVolume > 0).catch(e => console.warn("[sing/native] guide update failed", e));
   }, [androidNativeAudio, isPlayerReady, vocalsEnabled, vocalsVolume, instrumentalVolume]);
 
-  useEffect(() => {
-    // Apply changes while PA is active. The start callback applies the latest
-    // selected gain before enabling the mixer, so no plugin call is needed
-    // while the microphone plugin is unavailable or PA is off.
-    if (!androidNativeAudio || !livePAEnabled) return;
-    void setNativeLivePAVolume(livePAVolume / 100).catch(e => console.warn("[sing/native] Live PA gain update failed", e));
-  }, [androidNativeAudio, livePAEnabled, livePAVolume]);
   // Single source of truth for "should the vocals guide be silent right
   // now" -- used identically in all three places that touch this audio
   // element (creation, playback sync, volume sync). Previously each place
@@ -1335,8 +1327,7 @@ const Sing = () => {
     if (livePAEnabled || livePAStartInFlightRef.current || !isMicActive) return;
     livePAStartInFlightRef.current = true;
     try {
-      // Keep microphone gain independently adjustable from the instrumental.
-      await setNativeLivePAVolume(livePAVolume / 100);
+      // Mic gain is fixed at 100%; the Music slider controls the backing level.
       await startNativeLivePA();
       // The speaker may disconnect while the native start crosses the bridge.
       // Do not leave an auto-started PA stream running on the phone speaker.
@@ -1370,7 +1361,7 @@ const Sing = () => {
     } finally {
       livePAStartInFlightRef.current = false;
     }
-  }, [livePAEnabled, isMicActive, livePAVolume, toast]);
+  }, [livePAEnabled, isMicActive, toast]);
 
   const toggleLivePA = useCallback(async () => {
     if (livePAEnabled) {
@@ -2229,20 +2220,6 @@ const Sing = () => {
                     {isMicActive ? "Starts automatically when a Bluetooth speaker connects" : "Start the microphone to enable Live PA"}
                   </span>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-[10px] text-muted-foreground w-16 shrink-0">Live voice</span>
-                  <Slider
-                    aria-label="Live microphone volume"
-                    value={[livePAVolume]}
-                    onValueChange={v => setLivePAVolume(v[0])}
-                    max={100} min={0} step={5}
-                    className="flex-1"
-                  />
-                  <span className="text-[10px] text-muted-foreground w-8 text-right">{livePAVolume}%</span>
-                </div>
-                <p className="text-[10px] text-muted-foreground">
-                  Adjust music and microphone independently. Device volume controls the combined speaker output.
-                </p>
               </>
             )}
           </div>

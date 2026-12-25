@@ -37,12 +37,11 @@ import com.getcapacitor.annotation.PermissionCallback;
 // what request the voice path in the first place. It is a real platform
 // boundary, not something to out-clever from JavaScript.
 //
-// Native Android has no such limitation. AudioRecord lets the source be named
-// outright, and UNPROCESSED is documented as "tuned for unprocessed (raw) sound
-// if available" — no echo canceller, no automatic gain, and crucially no
-// request for the voice path. Audio mode is a separate, explicit concern:
-// MODE_IN_COMMUNICATION is something an app has to ASK for, and this plugin
-// never does. So media playback stays on A2DP while this records.
+// Native Android lets the capture source be selected explicitly. Live PA
+// prefers MIC, which asks Android for its normal device-tuned microphone path
+// (including OEM gain processing where available) without this plugin asking
+// for communication mode or Bluetooth SCO. UNPROCESSED is retained only as a
+// fallback. So media playback can stay on A2DP while this records.
 //
 // WHAT THIS PLUGIN IS AND IS NOT
 // ------------------------------
@@ -97,7 +96,7 @@ public class KaraokeMicPlugin extends Plugin {
     // Live PA is mixed into the instrumental ExoPlayer output. AudioRecord
     // remains the single capture source for both scoring and audible monitoring.
     private volatile boolean livePaRunning;
-    private volatile float livePaVolume = 0.90f;
+    private static final float LIVE_PA_MIC_GAIN = 1.0f;
 
     // ─── Capability ──────────────────────────────────────────────────────────
 
@@ -431,7 +430,7 @@ public class KaraokeMicPlugin extends Plugin {
                 return;
             }
             livePaRunning = true;
-            LiveMicAudioMixer.setVolume(livePaVolume);
+            LiveMicAudioMixer.setVolume(LIVE_PA_MIC_GAIN);
             LiveMicAudioMixer.setEnabled(true);
             Log.i(TAG, "Live PA enabled in shared ExoPlayer output mixer; captureRate=" + captureRate);
             call.resolve(livePAStatus(true));
@@ -446,11 +445,10 @@ public class KaraokeMicPlugin extends Plugin {
 
     @PluginMethod
     public void setLivePAVolume(PluginCall call) {
-        final double requested = call.getDouble("volume", 0.90);
-        livePaVolume = (float) Math.max(0.0, Math.min(1.0, requested));
-        LiveMicAudioMixer.setVolume(livePaVolume);
+        // Kept for compatibility with older web bundles; Live PA mic gain is fixed at 100%.
+        LiveMicAudioMixer.setVolume(LIVE_PA_MIC_GAIN);
         final JSObject result = new JSObject();
-        result.put("volume", livePaVolume);
+        result.put("volume", LIVE_PA_MIC_GAIN);
         call.resolve(result);
     }
 
@@ -642,7 +640,10 @@ public class KaraokeMicPlugin extends Plugin {
             // overrun the buffer, small enough not to add audible latency.
             final int bufferBytes = minBuffer * 4;
 
-            for (int source : new int[]{ MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC }) {
+            // Prefer MIC so Android's device-default capture tuning (including
+            // manufacturer gain processing where available) is used for live PA.
+            // UNPROCESSED remains a fallback for devices where MIC cannot open.
+            for (int source : new int[]{ MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.UNPROCESSED }) {
                 try {
                     final AudioRecord candidate = new AudioRecord.Builder()
                         .setAudioSource(source)
@@ -656,7 +657,7 @@ public class KaraokeMicPlugin extends Plugin {
 
                     if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
                         captureRate = rate;
-                        activeSource = source == MediaRecorder.AudioSource.UNPROCESSED ? "unprocessed" : "mic";
+                        activeSource = source == MediaRecorder.AudioSource.UNPROCESSED ? "unprocessed-fallback" : "mic";
                         return candidate;
                     }
                     candidate.release();
@@ -685,8 +686,9 @@ public class KaraokeMicPlugin extends Plugin {
             ? new MicFrames.Decimator(decimateBy, 31)
             : null;
 
-        // One hop's worth of input, so a block maps to roughly one event.
-        final short[] input = new short[HOP_SAMPLES * Math.max(1, decimateBy)];
+        // Half-hop reads feed Live PA every ~16 ms while scorer events remain
+        // unchanged at the existing 512-sample / 32 ms cadence.
+        final short[] input = new short[(HOP_SAMPLES / 2) * Math.max(1, decimateBy)];
         final short[] decimated = new short[
             decimator != null ? decimator.maxOutput(input.length) : input.length];
         final short[] hop = new short[HOP_SAMPLES];
