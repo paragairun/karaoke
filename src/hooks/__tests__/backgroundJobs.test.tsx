@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 type Reply = { data?: any; error?: { message: string } };
-let script: Array<(body: any) => Reply> = [];
+let script: Array<(body: any) => Reply | Promise<Reply>> = [];
 const calls: any[] = [];
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: { functions: { invoke: async (_n: string, { body }: any) => {
