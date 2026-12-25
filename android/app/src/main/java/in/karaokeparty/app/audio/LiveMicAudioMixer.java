@@ -39,7 +39,7 @@ public final class LiveMicAudioMixer {
     private LiveMicAudioMixer() {}
 
     public static void setEnabled(boolean value) {
-        if (enabled != value) discardRequested = true;
+        if (!value) discardRequested = true;
         enabled = value;
     }
 
@@ -210,6 +210,7 @@ public final class LiveMicAudioMixer {
         droppedSamples.set(0);
         mixedSamples.set(0);
         underrunSamples.set(0);
+        discardRequested = false;
         writeSequence.set(0);
         readSequence.set(0);
         clearBuffer();
