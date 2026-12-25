@@ -20,11 +20,11 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 // constraints that exist (echoCancellation and friends) are what request the
 // voice path to begin with. It is a platform boundary.
 //
-// Native Android has no such limit: AudioRecord names its source outright, and
-// UNPROCESSED never asks for the voice path. KaraokeMicPlugin.java does the
-// capture and ships frames here; this module turns them back into the
-// Float32Array the existing scorer already works on, so there is still exactly
-// one pitch detector and one scoring model in the project.
+// Native Android lets the app select the AudioRecord source. KaraokeMicPlugin
+// prefers MIC for device-tuned capture and retains UNPROCESSED as a fallback,
+// without requesting Bluetooth SCO. It sends 48 kHz capture to Live PA and
+// independently decimated 16 kHz frames to the existing TypeScript scorer,
+// preserving one pitch detector and one scoring model in the project.
 //
 // WEB / APK COMPATIBILITY
 // -----------------------
@@ -138,6 +138,20 @@ export interface LivePAStatus {
   bufferedSamples?: number;
   mixedFrames?: number;
   droppedSamples?: number;
+  droppedScoringBlocks?: number;
+  droppedScoringFrames?: number;
+  mixerUnderrunSamples?: number;
+  bufferedMs?: number;
+  processorCallbacks?: number;
+  processorAverageNanos?: number;
+  processorMaxNanos?: number;
+  processorOverBudgetCallbacks?: number;
+  lastOutputRate?: number;
+  lastOutputFrames?: number;
+  audioTrackUnderruns?: number;
+  lastAudioTrackUnderrunBufferBytes?: number;
+  lastAudioTrackUnderrunBufferMs?: number;
+  lastAudioTrackUnderrunElapsedSinceFeedMs?: number;
   availableBluetoothDeviceType?: number;
   availableBluetoothDeviceName?: string;
 }
@@ -156,6 +170,7 @@ let nativeStopInFlight: Promise<void> | null = null;
 let nativeMicLifecycleGeneration = 0;
 const NATIVE_MIC_FRAME_STALL_TIMEOUT_MS = 3000;
 let nativeMicWatchdog: ReturnType<typeof setTimeout> | null = null;
+let livePAStatusInterval: ReturnType<typeof setInterval> | null = null;
 let nativeMicWatchdogPaused = false;
 let nativeMicStallHandler: ((error: Error) => void) | null = null;
 
@@ -163,6 +178,17 @@ function clearNativeMicWatchdog(): void {
   if (nativeMicWatchdog !== null) clearTimeout(nativeMicWatchdog);
   nativeMicWatchdog = null;
 }
+function clearLivePAStatusPolling(): void {
+  if (livePAStatusInterval !== null) clearInterval(livePAStatusInterval);
+  livePAStatusInterval = null;
+}
+
+function publishLivePAStatus(status: LivePAStatus): void {
+  updateNativeMicDiagnostics({
+    nativeRuntime: { ...nativeMicDiagnostics.nativeRuntime, livePA: JSON.stringify(status) },
+  });
+}
+
 
 function armNativeMicWatchdog(): void {
   clearNativeMicWatchdog();
@@ -626,18 +652,33 @@ export async function startNativeLivePA(): Promise<LivePAStatus> {
   if (typeof p.getLivePAStatus !== 'function') return started;
   await new Promise(resolve => setTimeout(resolve, 600));
   const status = await p.getLivePAStatus();
-  updateNativeMicDiagnostics({
-    nativeRuntime: { ...nativeMicDiagnostics.nativeRuntime, livePA: JSON.stringify(status) },
-  });
+  publishLivePAStatus(status);
+  clearLivePAStatusPolling();
+  livePAStatusInterval = setInterval(() => {
+    void p.getLivePAStatus!().then(publishLivePAStatus).catch(() => {
+      // Diagnostics polling is best-effort and must never affect audio.
+    });
+  }, 1000);
   console.info('[nativeMic] Live PA output status', status);
+  return status;
+}
+
+/** Reads current mixer, processor and AudioTrack underrun counters without changing playback. */
+export async function getNativeLivePAStatus(): Promise<LivePAStatus | null> {
+  const p = loadPlugin();
+  if (!p || typeof p.getLivePAStatus !== 'function') return null;
+  const status = await p.getLivePAStatus();
+  publishLivePAStatus(status);
   return status;
 }
 
 /** Stops PA output only. Microphone capture and scoring continue. */
 export async function stopNativeLivePA(): Promise<void> {
+  clearLivePAStatusPolling();
   const p = loadPlugin();
   if (!p) return;
-  await p.stopLivePA();
+  const status = await p.stopLivePA();
+  publishLivePAStatus(status);
 }
 
 /** Reports whether a Bluetooth media speaker/headset is currently connected. */
@@ -657,6 +698,7 @@ export async function setNativeLivePAVolume(volume: number): Promise<void> {
 
 /** Stops capture and detaches the listener. Safe to call when not running. */
 async function stopNativeMicInternal(): Promise<void> {
+  clearLivePAStatusPolling();
   const existing = listener;
   listener = null;
   if (existing) {
@@ -793,6 +835,7 @@ export class FrameWindow {
 
 /** Test seam: forgets the cached capability probe. */
 export function __resetNativeMicForTest(): void {
+  clearLivePAStatusPolling();
   plugin = null;
   listener = null;
   nativeTraceListener = null;

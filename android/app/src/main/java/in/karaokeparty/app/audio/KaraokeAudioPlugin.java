@@ -14,9 +14,12 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
+
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -27,17 +30,16 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 /**
  * Native Android playback engine for KaraokeParty.
  *
- * Owns both audible stems. The instrumental player is the master clock; the
- * optional guide player is independently gain-controlled and periodically
- * corrected against that clock. Both use Android's normal MEDIA audio route.
- * Microphone capture/scoring remains a separate input path; optional Live PA
- * PCM is mixed into the instrumental's ExoPlayer sink so both share one output clock.
+ * Owns one audible program output. Instrumental PCM, decoded guide PCM and
+ * live microphone PCM are combined before the instrumental output sink writes
+ * to Android media audio. The guide decoder emits silence only to retain its
+ * playback clock; its samples never reach an independently audible stream.
  */
 @CapacitorPlugin(name = "KaraokeAudio")
 public final class KaraokeAudioPlugin extends Plugin {
     private static final String TAG = "KaraokeAudio";
     private static final long SYNC_INTERVAL_MS = 250;
-    private static final long MAX_SYNC_DRIFT_MS = 500;
+    private static final long MAX_SYNC_DRIFT_MS = 1500;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private ExoPlayer instrumental;
@@ -48,6 +50,18 @@ public final class KaraokeAudioPlugin extends Plugin {
     private float guideVolume = 0.30f;
     private boolean guideEnabled;
     private boolean released;
+
+    private static final AtomicLong instrumentalAudioUnderruns = new AtomicLong();
+    private static volatile int lastUnderrunBufferSize;
+    private static volatile long lastUnderrunBufferSizeMs;
+    private static volatile long lastUnderrunElapsedSinceFeedMs;
+
+    public static long getInstrumentalAudioUnderruns() {
+        return instrumentalAudioUnderruns.get();
+    }
+    public static int getLastUnderrunBufferSize() { return lastUnderrunBufferSize; }
+    public static long getLastUnderrunBufferSizeMs() { return lastUnderrunBufferSizeMs; }
+    public static long getLastUnderrunElapsedSinceFeedMs() { return lastUnderrunElapsedSinceFeedMs; }
 
     private final Runnable syncGuide = new Runnable() {
         @Override public void run() {
@@ -61,8 +75,16 @@ public final class KaraokeAudioPlugin extends Plugin {
                 long master = instrumental.getCurrentPosition();
                 long secondary = guide.getCurrentPosition();
                 if (Math.abs(master - secondary) > MAX_SYNC_DRIFT_MS) {
-                    Log.i(TAG, "Correcting guide drift: " + (secondary - master) + " ms");
+                    Log.i(TAG, "Re-aligning guide decoder after large drift: " + (secondary - master) + " ms");
+                    final boolean resume = instrumental.getPlayWhenReady();
+                    instrumental.pause();
+                    guide.pause();
+                    GuidePcmMixer.reset();
                     guide.seekTo(master);
+                    if (resume) {
+                        guide.play();
+                        instrumental.play();
+                    }
                 }
             }
             main.postDelayed(this, SYNC_INTERVAL_MS);
@@ -74,30 +96,45 @@ public final class KaraokeAudioPlugin extends Plugin {
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
-        ExoPlayer player;
-        if (manageAudioFocus) {
-            // The instrumental is the master clock and owns the one audible
-            // output path. Live microphone PCM is mixed before the AudioTrack
-            // write, rather than being played by a second independent track.
-            DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(getContext()) {
-                @Override
-                protected AudioSink buildAudioSink(
-                        Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
-                    return new DefaultAudioSink.Builder(context)
-                            .setEnableFloatOutput(enableFloatOutput)
-                            .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
-                            .setAudioProcessors(new AudioProcessor[]{new LiveMicAudioProcessor()})
-                            .build();
-                }
-            };
-            player = new ExoPlayer.Builder(getContext(), renderersFactory).build();
-        } else {
-            // Never inject the mic into the guide stem or the singer would hear
-            // a doubled voice when guide vocals are enabled.
-            player = new ExoPlayer.Builder(getContext()).build();
-        }
+        // Both decoders feed the same PCM program graph. The instrumental
+        // processor is the only audible program output; the guide processor
+        // contributes decoded PCM to its bounded queue and emits silence so
+        // the guide decoder can retain its media clock without a second
+        // audible stream.
+        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(getContext()) {
+            @Override
+            protected AudioSink buildAudioSink(
+                    Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
+                AudioProcessor processor = manageAudioFocus
+                        ? new LiveMicAudioProcessor()
+                        : new GuideAudioProcessor();
+                return new DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+                        .setAudioProcessors(new AudioProcessor[]{processor})
+                        .build();
+            }
+        };
+        ExoPlayer player = new ExoPlayer.Builder(getContext(), renderersFactory).build();
         player.setAudioAttributes(attributes, manageAudioFocus);
         player.setHandleAudioBecomingNoisy(true);
+        if (manageAudioFocus) {
+            // ExoPlayer reports actual AudioTrack starvation separately from
+            // microphone-ring starvation. Keep this counter on the native side.
+            player.addAnalyticsListener(new AnalyticsListener() {
+                @Override
+                public void onAudioUnderrun(
+                        EventTime eventTime,
+                        int bufferSize,
+                        long bufferSizeMs,
+                        long elapsedSinceLastFeedMs) {
+                    instrumentalAudioUnderruns.incrementAndGet();
+                    lastUnderrunBufferSize = bufferSize;
+                    lastUnderrunBufferSizeMs = bufferSizeMs;
+                    lastUnderrunElapsedSinceFeedMs = elapsedSinceLastFeedMs;
+                }
+            });
+        }
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int state) { notifyPlaybackState(); }
             @Override public void onIsPlayingChanged(boolean isPlaying) { notifyPlaybackState(); }
@@ -135,8 +172,15 @@ public final class KaraokeAudioPlugin extends Plugin {
         main.post(() -> {
             try {
                 ensurePlayers();
+                instrumentalAudioUnderruns.set(0);
+                lastUnderrunBufferSize = 0;
+                lastUnderrunBufferSizeMs = 0;
+                lastUnderrunElapsedSinceFeedMs = 0;
+                LiveMicAudioMixer.resetPerformanceStats();
                 instrumental.pause();
                 guide.pause();
+                GuidePcmMixer.setEnabled(false);
+                GuidePcmMixer.reset();
                 instrumentalUrl = backing;
                 guideUrl = vocals;
                 instrumental.setMediaItem(MediaItem.fromUri(backing));
@@ -146,10 +190,13 @@ public final class KaraokeAudioPlugin extends Plugin {
                 instrumental.setVolume(1.0f);
                 instrumental.prepare();
                 if (vocals != null && !vocals.trim().isEmpty()) {
+                    GuidePcmMixer.setVolume(guideVolume);
+                    GuidePcmMixer.setEnabled(guideEnabled);
                     guide.setMediaItem(MediaItem.fromUri(vocals));
-                    guide.setVolume(guideEnabled ? guideVolume : 0f);
+                    guide.setVolume(1.0f);
                     guide.prepare();
                 } else {
+                    GuidePcmMixer.setEnabled(false);
                     guide.clearMediaItems();
                 }
                 JSObject result = new JSObject();
@@ -171,11 +218,14 @@ public final class KaraokeAudioPlugin extends Plugin {
                 return;
             }
             long position = instrumental.getCurrentPosition();
-            instrumental.play();
+            instrumental.pause();
+            if (guide != null) guide.pause();
+            GuidePcmMixer.reset();
             if (guide != null && guideUrl != null && guideEnabled) {
                 guide.seekTo(position);
                 guide.play();
             }
+            instrumental.play();
             main.removeCallbacks(syncGuide);
             main.post(syncGuide);
             call.resolve(status());
@@ -196,8 +246,16 @@ public final class KaraokeAudioPlugin extends Plugin {
     public void seek(PluginCall call) {
         long position = Math.max(0L, call.getLong("positionMs", 0L));
         main.post(() -> {
+            final boolean resume = instrumental != null && instrumental.getPlayWhenReady();
+            if (instrumental != null) instrumental.pause();
+            if (guide != null) guide.pause();
+            GuidePcmMixer.reset();
             if (instrumental != null) instrumental.seekTo(position);
-            if (guide != null && guideUrl != null) guide.seekTo(position);
+            if (guide != null && guideUrl != null) {
+                guide.seekTo(position);
+                if (resume && guideEnabled) guide.play();
+            }
+            if (resume && instrumental != null) instrumental.play();
             call.resolve(status());
         });
     }
@@ -210,8 +268,9 @@ public final class KaraokeAudioPlugin extends Plugin {
         guideVolume = (float) Math.max(0d, Math.min(1d, vocals));
         main.post(() -> {
             LiveMicAudioMixer.setMusicVolume(instrumentalVolume);
+            GuidePcmMixer.setVolume(guideVolume);
             if (instrumental != null) instrumental.setVolume(1.0f);
-            if (guide != null) guide.setVolume(guideEnabled ? guideVolume : 0f);
+            if (guide != null) guide.setVolume(1.0f);
             call.resolve(status());
         });
     }
@@ -220,16 +279,24 @@ public final class KaraokeAudioPlugin extends Plugin {
     public void setGuideEnabled(PluginCall call) {
         guideEnabled = call.getBoolean("enabled", false);
         main.post(() -> {
+            final boolean resume = instrumental != null && instrumental.getPlayWhenReady();
+            final long position = instrumental == null ? 0L : instrumental.getCurrentPosition();
+            if (instrumental != null) instrumental.pause();
+            if (guide != null) guide.pause();
+            GuidePcmMixer.setEnabled(guideEnabled && guideUrl != null);
+            GuidePcmMixer.setVolume(guideVolume);
+            GuidePcmMixer.reset();
             if (guide != null) {
-                guide.setVolume(guideEnabled ? guideVolume : 0f);
-                if (guideEnabled && instrumental != null && instrumental.isPlaying()) {
-                    guide.seekTo(instrumental.getCurrentPosition());
-                    guide.play();
-                    main.removeCallbacks(syncGuide);
-                    main.post(syncGuide);
-                } else {
-                    guide.pause();
+                guide.setVolume(1.0f);
+                if (guideEnabled && guideUrl != null) {
+                    guide.seekTo(position);
+                    if (resume) guide.play();
                 }
+            }
+            if (resume && instrumental != null) instrumental.play();
+            if (resume && guideEnabled) {
+                main.removeCallbacks(syncGuide);
+                main.post(syncGuide);
             }
             call.resolve(status());
         });
@@ -250,6 +317,8 @@ public final class KaraokeAudioPlugin extends Plugin {
             instrumentalUrl = null;
             guideUrl = null;
             guideEnabled = false;
+            GuidePcmMixer.setEnabled(false);
+            GuidePcmMixer.reset();
             call.resolve();
         });
     }
@@ -273,6 +342,13 @@ public final class KaraokeAudioPlugin extends Plugin {
         result.put("instrumentalVolume", instrumentalVolume);
         result.put("guideVolume", guideVolume);
         result.put("outputDevices", describeOutputs());
+        result.put("instrumentalAudioUnderruns", instrumentalAudioUnderruns.get());
+        result.put("lastUnderrunBufferSize", lastUnderrunBufferSize);
+        result.put("lastUnderrunBufferSizeMs", lastUnderrunBufferSizeMs);
+        result.put("lastUnderrunElapsedSinceFeedMs", lastUnderrunElapsedSinceFeedMs);
+        result.put("guideBufferedFrames", GuidePcmMixer.bufferedFrames());
+        result.put("guideDroppedFrames", GuidePcmMixer.droppedFrames());
+        result.put("guideUnderrunFrames", GuidePcmMixer.underrunFrames());
         return result;
     }
 
@@ -302,6 +378,7 @@ public final class KaraokeAudioPlugin extends Plugin {
         // never leaves a hidden stream running behind a suspended WebView.
         if (instrumental != null) instrumental.pause();
         if (guide != null) guide.pause();
+        GuidePcmMixer.reset();
         main.removeCallbacks(syncGuide);
     }
 
@@ -311,6 +388,8 @@ public final class KaraokeAudioPlugin extends Plugin {
         main.removeCallbacks(syncGuide);
         if (instrumental != null) { instrumental.release(); instrumental = null; }
         if (guide != null) { guide.release(); guide = null; }
+        GuidePcmMixer.setEnabled(false);
+        GuidePcmMixer.reset();
         super.handleOnDestroy();
     }
 }

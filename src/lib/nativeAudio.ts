@@ -13,6 +13,13 @@ export interface NativeAudioStatus {
   instrumentalVolume: number;
   guideVolume: number;
   outputDevices: string;
+  instrumentalAudioUnderruns?: number;
+  lastUnderrunBufferSize?: number;
+  lastUnderrunBufferSizeMs?: number;
+  lastUnderrunElapsedSinceFeedMs?: number;
+  guideBufferedFrames?: number;
+  guideDroppedFrames?: number;
+  guideUnderrunFrames?: number;
 }
 
 interface KaraokeAudioPlugin {
