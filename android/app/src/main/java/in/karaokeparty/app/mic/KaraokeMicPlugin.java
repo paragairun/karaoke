@@ -891,6 +891,10 @@ public class KaraokeMicPlugin extends Plugin {
             return value;
         }
 
+        boolean isEmpty() {
+            return readSequence.get() >= writeSequence.get();
+        }
+
         void clear() {
             while (poll() != null) { /* drain before the next session */ }
             readSequence.set(0);
