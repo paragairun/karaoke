@@ -121,9 +121,13 @@ public class LiveMicAudioMixerTest {
         short[] mic = new short[12000];
         java.util.Arrays.fill(mic, (short) 1000);
         LiveMicAudioMixer.offer(mic, mic.length, 48000);
-        assertEquals(9600, LiveMicAudioMixer.bufferedSamples());
-        assertEquals(2400, LiveMicAudioMixer.droppedSamples());
+        assertEquals(4800, LiveMicAudioMixer.bufferedSamples());
+        assertEquals(7200, LiveMicAudioMixer.droppedSamples());
     }
+    @Test public void livePaMicGainDefaultsToFullScale() {
+        assertEquals(1.0f, LiveMicAudioMixer.getVolume(), 0.0001f);
+    }
+
     @Test public void floatPcmPassesThroughWithIndependentMusicGain() {
         LiveMicAudioMixer.setMusicVolume(0.5f);
         LiveMicAudioMixer.setEnabled(false);
