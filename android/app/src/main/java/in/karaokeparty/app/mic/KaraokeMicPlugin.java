@@ -37,12 +37,11 @@ import com.getcapacitor.annotation.PermissionCallback;
 // what request the voice path in the first place. It is a real platform
 // boundary, not something to out-clever from JavaScript.
 //
-// Native Android has no such limitation. AudioRecord lets the source be named
-// outright, and UNPROCESSED is documented as "tuned for unprocessed (raw) sound
-// if available" — no echo canceller, no automatic gain, and crucially no
-// request for the voice path. Audio mode is a separate, explicit concern:
-// MODE_IN_COMMUNICATION is something an app has to ASK for, and this plugin
-// never does. So media playback stays on A2DP while this records.
+// Native Android lets the capture source be selected explicitly. Live PA
+// prefers MIC, which asks Android for its normal device-tuned microphone path
+// (including OEM gain processing where available) without this plugin asking
+// for communication mode or Bluetooth SCO. UNPROCESSED is retained only as a
+// fallback. So media playback can stay on A2DP while this records.
 //
 // WHAT THIS PLUGIN IS AND IS NOT
 // ------------------------------
@@ -687,7 +686,6 @@ public class KaraokeMicPlugin extends Plugin {
             ? new MicFrames.Decimator(decimateBy, 31)
             : null;
 
-        // One hop's worth of input, so a block maps to roughly one event.
         // Half-hop reads feed Live PA every ~16 ms while scorer events remain
         // unchanged at the existing 512-sample / 32 ms cadence.
         final short[] input = new short[(HOP_SAMPLES / 2) * Math.max(1, decimateBy)];
