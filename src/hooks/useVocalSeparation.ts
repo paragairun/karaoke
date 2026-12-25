@@ -258,10 +258,26 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+const EDGE_START_TIMEOUT_MS = 120_000;
+const EDGE_STATUS_TIMEOUT_MS = 45_000;
+
 async function invokeEdge(body: Record<string, unknown>) {
-  const { data, error } = await supabase.functions.invoke('separate-vocals', { body });
-  if (error) throw new Error(error.message || 'Separation request failed');
-  return data;
+  const timeoutMs = body.action === 'status' ? EDGE_STATUS_TIMEOUT_MS : EDGE_START_TIMEOUT_MS;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(
+        () => reject(new Error(`Separation service did not respond within ${Math.round(timeoutMs / 1000)} seconds`)),
+        timeoutMs,
+      );
+    });
+    const request = supabase.functions.invoke('separate-vocals', { body });
+    const { data, error } = await Promise.race([request, timeout]);
+    if (error) throw new Error(error.message || 'Separation request failed');
+    return data;
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  }
 }
 
 // Starts (or joins) the separation and waits for its result. Cache hits and
