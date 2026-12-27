@@ -206,8 +206,13 @@ public final class LiveMicAudioMixer {
         final long publishedWrite = writeSequence.get();
         final long bufferedAtBlockStart = Math.max(0L, publishedWrite - cursor);
         final double targetBuffered = MIX_RATE * 0.030d;
-        final double clockCorrection = bufferedAtBlockStart < targetBuffered * 0.5d ? 0d
-                : Math.max(-0.005d, Math.min(0.005d,
+        // Keep the occupancy controller active even when the queue is
+        // nearly empty. Disabling correction below half the target creates a
+        // dead zone exactly when capture is falling behind: playback continues
+        // consuming at the nominal rate and the mic repeatedly starves.
+        // A bounded proportional correction slows consumption below target
+        // and speeds it up above target, without changing the music clock.
+        final double clockCorrection = Math.max(-0.005d, Math.min(0.005d,
                 (bufferedAtBlockStart - targetBuffered) / (targetBuffered * 200d)));
         final double step = (outputRate > 0 ? (double) MIX_RATE / outputRate : 1d)
                 * (1d + clockCorrection);
