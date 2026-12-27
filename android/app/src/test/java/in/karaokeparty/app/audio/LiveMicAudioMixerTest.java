@@ -153,6 +153,30 @@ public class LiveMicAudioMixerTest {
         assertEquals(8, LiveMicAudioMixer.underrunSamples());
     }
 
+
+    @Test public void lowMicBufferSlowsConsumptionSoCaptureCanRecover() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setVolume(1.0f);
+        LiveMicAudioMixer.setMusicVolume(0.0f);
+
+        short[] mic = new short[500];
+        java.util.Arrays.fill(mic, (short) 8000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+
+        ByteBuffer music = ByteBuffer.allocate(960).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(960).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 480; i++) music.putShort((short) 0);
+        music.flip();
+
+        LiveMicAudioMixer.mix(music, output, 1, 48000);
+
+        // With the old <50%-of-target dead zone, exactly 480 samples were
+        // consumed and only 20 remained. The active low-buffer correction
+        // must retain measurably more mic audio for the next output block.
+        assertTrue("low-buffer correction must slow mic consumption",
+                LiveMicAudioMixer.bufferedSamples() > 20);
+    }
+
     @Test public void processorTimingRecordsBlockBudgetOverruns() {
         LiveMicAudioMixer.recordProcessorTiming(3_000_000L, 96, 48000);
         LiveMicAudioMixer.recordProcessorTiming(1_000_000L, 96, 48000);
