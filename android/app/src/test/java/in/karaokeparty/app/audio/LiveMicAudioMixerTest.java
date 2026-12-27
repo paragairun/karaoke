@@ -153,6 +153,62 @@ public class LiveMicAudioMixerTest {
         assertEquals(8, LiveMicAudioMixer.underrunSamples());
     }
 
+
+    @Test public void lowMicBufferSlowsConsumptionSoCaptureCanRecover() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setVolume(1.0f);
+        LiveMicAudioMixer.setMusicVolume(0.0f);
+
+        short[] mic = new short[500];
+        java.util.Arrays.fill(mic, (short) 8000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+
+        ByteBuffer music = ByteBuffer.allocate(960).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(960).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 480; i++) music.putShort((short) 0);
+        music.flip();
+
+        LiveMicAudioMixer.mix(music, output, 1, 48000);
+
+        // With the old <50%-of-target dead zone, exactly 480 samples were
+        // consumed and only 20 remained. The active low-buffer correction
+        // must retain measurably more mic audio for the next output block.
+        assertTrue("low-buffer correction must slow mic consumption",
+                LiveMicAudioMixer.bufferedSamples() > 20);
+    }
+
+
+    @Test public void fractionalResamplerPhaseSurvivesCaptureUnderrun() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setVolume(1.0f);
+        LiveMicAudioMixer.setMusicVolume(0.0f);
+
+        // At 32 kHz output, the mic consumer advances by 1.5 source samples.
+        // One sample leaves a half-sample phase exactly at the queue boundary.
+        LiveMicAudioMixer.offer(new short[]{4000}, 1, 48000);
+        ByteBuffer music = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer firstOutput = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        music.putShort((short) 0).flip();
+        LiveMicAudioMixer.mix(music, firstOutput, 1, 32000);
+
+        // An empty callback must not reset the half-sample phase.
+        ByteBuffer emptyMusic = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer emptyOutput = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        emptyMusic.putShort((short) 0).flip();
+        LiveMicAudioMixer.mix(emptyMusic, emptyOutput, 1, 32000);
+
+        LiveMicAudioMixer.offer(new short[]{8000, 12000}, 2, 48000);
+        ByteBuffer nextMusic = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer nextOutput = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        nextMusic.putShort((short) 0).flip();
+        LiveMicAudioMixer.mix(nextMusic, nextOutput, 1, 32000);
+        nextOutput.flip();
+
+        // The preserved half phase interpolates 8000 and 12000 to 10000.
+        final short recoveredSample = nextOutput.getShort();
+        assertTrue(recoveredSample >= 9900 && recoveredSample <= 10000);
+    }
+
     @Test public void processorTimingRecordsBlockBudgetOverruns() {
         LiveMicAudioMixer.recordProcessorTiming(3_000_000L, 96, 48000);
         LiveMicAudioMixer.recordProcessorTiming(1_000_000L, 96, 48000);
@@ -223,6 +279,24 @@ public class LiveMicAudioMixerTest {
         for (int i = 0; i < 4; i++) assertEquals(1.0f, output.getFloat(), 0.0001f);
     }
 
+
+    @Test public void floatPcmAppliesMicrophoneGainExactlyOnce() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setVolume(0.5f);
+        LiveMicAudioMixer.setMusicVolume(0.0f);
+        short[] mic = new short[8];
+        java.util.Arrays.fill(mic, (short) 10000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+
+        ByteBuffer input = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 4; i++) input.putFloat(0.0f);
+        input.flip();
+        LiveMicAudioMixer.mixFloat(input, output, 1, 48000);
+        output.flip();
+
+        assertEquals(5000 / 32768.0f, output.getFloat(), 0.002f);
+    }
 
     @Test public void concurrentCaptureAndBluetoothMixingStayBoundedWithoutSharedMonitor() throws Exception {
         LiveMicAudioMixer.setEnabled(true);

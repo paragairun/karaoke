@@ -732,7 +732,12 @@ public class KaraokeMicPlugin extends Plugin {
                         .build();
 
                     if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
-                        captureRate = rate;
+                        captureRate = candidate.getSampleRate();
+                        if (captureRate != MicFrames.FALLBACK_CAPTURE_RATE && captureRate != MicFrames.TARGET_SAMPLE_RATE) {
+                            Log.w(TAG, "Device returned unsupported capture rate " + captureRate + " Hz");
+                            candidate.release();
+                            continue;
+                        }
                         activeSource = source == MediaRecorder.AudioSource.UNPROCESSED ? "unprocessed-fallback" : "mic";
                         return candidate;
                     }

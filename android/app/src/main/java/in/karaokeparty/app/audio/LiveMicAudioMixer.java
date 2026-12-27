@@ -27,8 +27,11 @@ public final class LiveMicAudioMixer {
     private static boolean hasPreviousInput;
     private static volatile boolean producerResetRequested;
 
-    // Consumer-owned interpolation state.
+    // Consumer-owned interpolation and asynchronous clock-servo state.
     private static double readFraction;
+    private static double filteredBufferedSamples = MIX_RATE * 0.030d;
+    private static double clockCorrection;
+    private static float micEnvelope = 1.0f;
 
     private static volatile boolean enabled;
     private static volatile boolean discardRequested;
@@ -205,17 +208,17 @@ public final class LiveMicAudioMixer {
         long cursor = readSequence.get();
         final long publishedWrite = writeSequence.get();
         final long bufferedAtBlockStart = Math.max(0L, publishedWrite - cursor);
-        final double targetBuffered = MIX_RATE * 0.030d;
-        final double clockCorrection = bufferedAtBlockStart < targetBuffered * 0.5d ? 0d
-                : Math.max(-0.005d, Math.min(0.005d,
-                (bufferedAtBlockStart - targetBuffered) / (targetBuffered * 200d)));
-        final double step = (outputRate > 0 ? (double) MIX_RATE / outputRate : 1d)
-                * (1d + clockCorrection);
+        final double step = updateMicClockStep(bufferedAtBlockStart, outputRate);
         long underruns = 0;
 
         for (int frame = 0; frame < frames; frame++) {
-            final float mic = mixMic ? nextSample(cursor, publishedWrite, step) * micGain : 0f;
-            if (mixMic && cursor >= publishedWrite) underruns++;
+            final boolean micAvailable = cursor < publishedWrite;
+            final float sample = mixMic ? nextSample(cursor, publishedWrite, step) : 0f;
+            if (mixMic) {
+                micEnvelope = approach(micEnvelope, micAvailable ? 1.0f : 0.0f, 1.0f / 240.0f);
+                if (!micAvailable) underruns++;
+            }
+            final float mic = sample * micGain * micEnvelope;
             // nextSample advances the consumer cursor through this holder.
             // See the block-local cursor implementation below.
             for (int channel = 0; channel < channels; channel++) {
@@ -244,20 +247,20 @@ public final class LiveMicAudioMixer {
         long cursor = readSequence.get();
         final long publishedWrite = writeSequence.get();
         final long bufferedAtBlockStart = Math.max(0L, publishedWrite - cursor);
-        final double targetBuffered = MIX_RATE * 0.030d;
-        final double clockCorrection = bufferedAtBlockStart < targetBuffered * 0.5d ? 0d
-                : Math.max(-0.005d, Math.min(0.005d,
-                (bufferedAtBlockStart - targetBuffered) / (targetBuffered * 200d)));
-        final double step = (outputRate > 0 ? (double) MIX_RATE / outputRate : 1d)
-                * (1d + clockCorrection);
+        final double step = updateMicClockStep(bufferedAtBlockStart, outputRate);
         long underruns = 0;
 
         for (int frame = 0; frame < frames; frame++) {
-            final float mic = mixMic ? nextSample(cursor, publishedWrite, step) : 0f;
-            if (mixMic && cursor >= publishedWrite) underruns++;
+            final boolean micAvailable = cursor < publishedWrite;
+            final float sample = mixMic ? nextSample(cursor, publishedWrite, step) : 0f;
+            if (mixMic) {
+                micEnvelope = approach(micEnvelope, micAvailable ? 1.0f : 0.0f, 1.0f / 240.0f);
+                if (!micAvailable) underruns++;
+            }
+            final float mic = sample * micGain * micEnvelope;
             for (int channel = 0; channel < channels; channel++) {
                 final float music = input.getFloat() * musicGain;
-                output.putFloat(Math.max(-1f, Math.min(1f, music + mic * micGain)));
+                output.putFloat(Math.max(-1f, Math.min(1f, music + mic)));
             }
             cursor = consumerCursor;
         }
@@ -271,32 +274,51 @@ public final class LiveMicAudioMixer {
     private static long consumerCursor;
 
     private static float nextSample(long cursor, long publishedWrite, double step) {
+        // Never throw away fractional phase at a capture-block boundary or
+        // during an underrun. The next capture block continues at this exact
+        // position, preventing a repeated phase reset/click in the vocal.
         if (cursor >= publishedWrite) {
-            readFraction = 0;
             consumerCursor = cursor;
             return 0f;
         }
 
         final long available = publishedWrite - cursor;
         final float first = ring[(int) (cursor % CAPACITY)];
-        if (available == 1) {
-            readFraction = 0;
-            consumerCursor = cursor + 1;
-            return first;
-        }
-
-        final float second = ring[(int) ((cursor + 1) % CAPACITY)];
+        final float second = available > 1
+                ? ring[(int) ((cursor + 1) % CAPACITY)] : first;
         final float value = first + (second - first) * (float) readFraction;
+
         readFraction += step;
         final long advance = (long) readFraction;
         if (advance > 0) {
             readFraction -= advance;
             consumerCursor = Math.min(publishedWrite, cursor + advance);
-            if (consumerCursor >= publishedWrite) readFraction = 0;
         } else {
             consumerCursor = cursor;
         }
         return value;
+    }
+
+    /**
+     * A slow, bounded occupancy servo adjusts only the microphone read rate.
+     * The instrumental/ExoPlayer clock remains the master clock. Filtering the
+     * measured queue depth prevents block-to-block rate jumps from becoming
+     * audible pitch modulation; the small proportional correction compensates
+     * capture/playback clock drift while holding a 30 ms mic target.
+     */
+    private static double updateMicClockStep(long buffered, int outputRate) {
+        final double target = MIX_RATE * 0.030d;
+        filteredBufferedSamples += (buffered - filteredBufferedSamples) * 0.10d;
+        final double error = filteredBufferedSamples - target;
+        final double desiredCorrection = Math.max(-0.005d, Math.min(0.005d, error * 0.0000035d));
+        clockCorrection += (desiredCorrection - clockCorrection) * 0.10d;
+        final double nominalStep = outputRate > 0 ? (double) MIX_RATE / outputRate : 1d;
+        return nominalStep * (1.0d + clockCorrection);
+    }
+
+    private static float approach(float value, float target, float amount) {
+        if (value < target) return Math.min(target, value + amount);
+        return Math.max(target, value - amount);
     }
 
     /** Consumer-only discard; control and producer threads never mutate readSequence. */
@@ -304,6 +326,9 @@ public final class LiveMicAudioMixer {
         if (discardRequested) {
             readSequence.lazySet(writeSequence.get());
             readFraction = 0;
+            filteredBufferedSamples = MIX_RATE * 0.030d;
+            clockCorrection = 0d;
+            micEnvelope = 1.0f;
             discardRequested = false;
         }
     }
@@ -314,6 +339,9 @@ public final class LiveMicAudioMixer {
         readSequence.set(write);
         readFraction = 0;
         consumerCursor = write;
+        filteredBufferedSamples = MIX_RATE * 0.030d;
+        clockCorrection = 0d;
+        micEnvelope = 1.0f;
         previousInput = 0f;
         hasPreviousInput = false;
         producerResetRequested = false;
