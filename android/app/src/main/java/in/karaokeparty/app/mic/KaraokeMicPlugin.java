@@ -707,7 +707,7 @@ public class KaraokeMicPlugin extends Plugin {
      * fallback; its PA branch necessarily has reduced bandwidth.
      */
     private AudioRecord openRecorder() {
-        for (int rate : new int[]{ 48000, 16000 }) {
+        for (int rate : new int[]{ MicFrames.FALLBACK_CAPTURE_RATE, MicFrames.TARGET_SAMPLE_RATE }) {
             final int minBuffer = AudioRecord.getMinBufferSize(
                 rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             if (minBuffer == AudioRecord.ERROR || minBuffer == AudioRecord.ERROR_BAD_VALUE) continue;
@@ -733,7 +733,7 @@ public class KaraokeMicPlugin extends Plugin {
 
                     if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
                         captureRate = candidate.getSampleRate();
-                        if (captureRate != 48000 && captureRate != 16000) {
+                        if (captureRate != MicFrames.FALLBACK_CAPTURE_RATE && captureRate != MicFrames.TARGET_SAMPLE_RATE) {
                             Log.w(TAG, "Device returned unsupported capture rate " + captureRate + " Hz");
                             candidate.release();
                             continue;
