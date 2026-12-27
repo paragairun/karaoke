@@ -234,7 +234,10 @@ public class LiveMicAudioMixerTest {
         LiveMicAudioMixer.mix(music, output, 1, 48000);
         output.flip();
 
-        for (short expected : mic) assertEquals(expected, output.getShort());
+        // The bounded clock servo may apply a sub-0.01% correction even
+        // at the nominal 48 kHz rate. Allow one PCM least-significant bit
+        // while still proving there is no 3x upsampling or sample reordering.
+        for (short expected : mic) assertEquals(expected, output.getShort(), 1);
     }
 
     @Test public void fullRateCaptureIsPublishedAsOneBoundedBlock() {
