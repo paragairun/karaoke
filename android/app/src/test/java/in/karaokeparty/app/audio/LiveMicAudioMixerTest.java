@@ -205,7 +205,8 @@ public class LiveMicAudioMixerTest {
         nextOutput.flip();
 
         // The preserved half phase interpolates 8000 and 12000 to 10000.
-        assertTrue(nextOutput.getShort() >= 9900 && nextOutput.getShort() <= 10000);
+        final short recoveredSample = nextOutput.getShort();
+        assertTrue(recoveredSample >= 9900 && recoveredSample <= 10000);
     }
 
     @Test public void processorTimingRecordsBlockBudgetOverruns() {
