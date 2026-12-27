@@ -260,7 +260,7 @@ public final class LiveMicAudioMixer {
             final float mic = sample * micGain * micEnvelope;
             for (int channel = 0; channel < channels; channel++) {
                 final float music = input.getFloat() * musicGain;
-                output.putFloat(Math.max(-1f, Math.min(1f, music + mic * micGain)));
+                output.putFloat(Math.max(-1f, Math.min(1f, music + mic)));
             }
             cursor = consumerCursor;
         }
