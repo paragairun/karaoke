@@ -280,6 +280,24 @@ public class LiveMicAudioMixerTest {
     }
 
 
+    @Test public void floatPcmAppliesMicrophoneGainExactlyOnce() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setVolume(0.5f);
+        LiveMicAudioMixer.setMusicVolume(0.0f);
+        short[] mic = new short[8];
+        java.util.Arrays.fill(mic, (short) 10000);
+        LiveMicAudioMixer.offer(mic, mic.length, 48000);
+
+        ByteBuffer input = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 4; i++) input.putFloat(0.0f);
+        input.flip();
+        LiveMicAudioMixer.mixFloat(input, output, 1, 48000);
+        output.flip();
+
+        assertEquals(5000 / 32768.0f, output.getFloat(), 0.002f);
+    }
+
     @Test public void concurrentCaptureAndBluetoothMixingStayBoundedWithoutSharedMonitor() throws Exception {
         LiveMicAudioMixer.setEnabled(true);
         LiveMicAudioMixer.setMusicVolume(1.0f);
