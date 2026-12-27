@@ -177,6 +177,37 @@ public class LiveMicAudioMixerTest {
                 LiveMicAudioMixer.bufferedSamples() > 20);
     }
 
+
+    @Test public void fractionalResamplerPhaseSurvivesCaptureUnderrun() {
+        LiveMicAudioMixer.setEnabled(true);
+        LiveMicAudioMixer.setVolume(1.0f);
+        LiveMicAudioMixer.setMusicVolume(0.0f);
+
+        // At 32 kHz output, the mic consumer advances by 1.5 source samples.
+        // One sample leaves a half-sample phase exactly at the queue boundary.
+        LiveMicAudioMixer.offer(new short[]{4000}, 1, 48000);
+        ByteBuffer music = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer firstOutput = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        music.putShort((short) 0).flip();
+        LiveMicAudioMixer.mix(music, firstOutput, 1, 32000);
+
+        // An empty callback must not reset the half-sample phase.
+        ByteBuffer emptyMusic = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer emptyOutput = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        emptyMusic.putShort((short) 0).flip();
+        LiveMicAudioMixer.mix(emptyMusic, emptyOutput, 1, 32000);
+
+        LiveMicAudioMixer.offer(new short[]{8000, 12000}, 2, 48000);
+        ByteBuffer nextMusic = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer nextOutput = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+        nextMusic.putShort((short) 0).flip();
+        LiveMicAudioMixer.mix(nextMusic, nextOutput, 1, 32000);
+        nextOutput.flip();
+
+        // The preserved half phase interpolates 8000 and 12000 to 10000.
+        assertEquals(10000, nextOutput.getShort());
+    }
+
     @Test public void processorTimingRecordsBlockBudgetOverruns() {
         LiveMicAudioMixer.recordProcessorTiming(3_000_000L, 96, 48000);
         LiveMicAudioMixer.recordProcessorTiming(1_000_000L, 96, 48000);
