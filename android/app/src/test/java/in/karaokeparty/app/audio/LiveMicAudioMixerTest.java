@@ -120,15 +120,16 @@ public class LiveMicAudioMixerTest {
         assertEquals(0, LiveMicAudioMixer.bufferedSamples());
     }
 
-    @Test public void overrunDropsIncomingSamplesWithoutAdvancingConsumerSequence() {
+    @Test public void queueRetainsAllSamplesWhenCaptureOutrunsPlayback() {
         LiveMicAudioMixer.setEnabled(true);
         short[] mic = new short[12000];
         for (int i = 0; i < mic.length; i++) mic[i] = (short) (i % 30000);
         LiveMicAudioMixer.offer(mic, mic.length, 48000);
-        assertEquals(4800, LiveMicAudioMixer.bufferedSamples());
-        assertEquals(7200, LiveMicAudioMixer.droppedSamples());
+        assertEquals(12000, LiveMicAudioMixer.bufferedSamples());
+        assertEquals(0, LiveMicAudioMixer.droppedSamples());
 
-        // The oldest 100 ms remains intact; the producer never evicts it.
+        // The old 100 ms limit is deliberately exceeded; playback delay grows
+        // instead of discarding any captured vocal samples.
         ByteBuffer input = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer output = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
         input.putShort((short) 0).putShort((short) 1).flip();
@@ -136,7 +137,7 @@ public class LiveMicAudioMixerTest {
         output.flip();
         assertEquals(0, output.getShort());
         assertEquals(1, output.getShort());
-        assertEquals(4798, LiveMicAudioMixer.bufferedSamples());
+        assertEquals(11998, LiveMicAudioMixer.bufferedSamples());
     }
     @Test public void emptyCaptureQueueCountsMicUnderrunFramesWithoutBlockingMusic() {
         LiveMicAudioMixer.setEnabled(true);
@@ -237,7 +238,7 @@ public class LiveMicAudioMixerTest {
         for (short expected : mic) assertEquals(expected, output.getShort());
     }
 
-    @Test public void fullRateCaptureIsPublishedAsOneBoundedBlock() {
+    @Test public void fullRateCaptureIsPublishedAsOneCompleteBlock() {
         LiveMicAudioMixer.setEnabled(true);
         short[] mic = new short[768];
         java.util.Arrays.fill(mic, (short) 6000);
@@ -298,7 +299,7 @@ public class LiveMicAudioMixerTest {
         assertEquals(5000 / 32768.0f, output.getFloat(), 0.002f);
     }
 
-    @Test public void concurrentCaptureAndBluetoothMixingStayBoundedWithoutSharedMonitor() throws Exception {
+    @Test public void concurrentCaptureAndBluetoothMixingNeverDropsSamples() throws Exception {
         LiveMicAudioMixer.setEnabled(true);
         LiveMicAudioMixer.setMusicVolume(1.0f);
         final short[] mic = new short[256];
@@ -328,7 +329,8 @@ public class LiveMicAudioMixerTest {
 
         assertTrue("Capture producer must not stall behind playback mixing", !capture.isAlive());
         assertTrue("Playback consumer must complete its audio blocks", !playback.isAlive());
-        assertTrue(LiveMicAudioMixer.bufferedSamples() <= 4800);
+        assertEquals(0, LiveMicAudioMixer.droppedSamples());
+        assertTrue(LiveMicAudioMixer.bufferedSamples() >= 0);
         assertEquals(4000L * 256L, LiveMicAudioMixer.mixedSamples());
     }
 }
