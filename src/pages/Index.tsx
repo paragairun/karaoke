@@ -72,15 +72,25 @@ const SOURCE_BADGE: Record<string, { label: string; className: string }> = {
 // One search result as a single button (keyboard / TV-remote friendly).
 // Labels: source; "Ready" (already separated: starts instantly); a warning
 // for versions over 12 minutes.
-function ResultButton({ track, onSelect, compact = false }: {
-  track: Track; onSelect: (t: Track) => void; compact?: boolean;
+function ResultButton({ track, onSelect, compact = false, active = false, asOption = false, id, onMouseEnter }: {
+  track: Track;
+  onSelect: (t: Track) => void;
+  compact?: boolean;
+  active?: boolean;
+  asOption?: boolean;
+  id?: string;
+  onMouseEnter?: () => void;
 }) {
   return (
     <button
       type="button"
       data-result-card
+      id={id}
+      role={asOption ? "option" : undefined}
+      aria-selected={asOption ? active : undefined}
       title={`${track.title} — ${track.artist}`}
-      className={`w-full min-w-0 flex items-center gap-3 rounded-xl text-left hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${compact ? 'p-1.5' : 'p-2'}`}
+      className={`w-full min-w-0 flex items-center gap-3 rounded-xl text-left hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${active ? 'bg-muted' : ''} ${compact ? 'p-1.5' : 'p-2'}`}
+      onMouseEnter={onMouseEnter}
       onClick={() => onSelect(track)}
     >
       {!compact && (
@@ -230,6 +240,10 @@ const Index = () => {
   const { isProcessing: isSeparating, separateVocals } = useVocalSeparation();
 
   const [query, setQuery] = useState('');
+  const [suggestionTracks, setSuggestionTracks] = useState<Track[]>([]);
+  const [suggestionLoading, setSuggestionLoading] = useState(false);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [langFilter, setLangFilter] = useState('');
   const [visibleCount, setVisibleCount] = useState(RESULTS_PAGE);
@@ -242,6 +256,7 @@ const Index = () => {
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const suggestionRequestRef = useRef(0);
   // Words of the search whose results are on screen (recorded with each click).
   const lastSearchRef = useRef('');
   const pendingConfirmLeaveRef = useRef<(() => void) | null>(null);
@@ -427,6 +442,11 @@ const Index = () => {
   const searchWithQuery = useCallback(async (q: string) => {
     const trimmed = q.trim();
     if (!trimmed) return;
+    suggestionRequestRef.current++;
+    setSuggestionTracks([]);
+    setSuggestionLoading(false);
+    setSuggestionsOpen(false);
+    setActiveSuggestionIndex(-1);
     lastSearchRef.current = trimmed;
     setIsLoading(true);
     setHasSearched(true);
@@ -488,6 +508,89 @@ const Index = () => {
     }
   }, [toast]);
 
+  const handleSearchInputChange = useCallback((value: string) => {
+    // Invalidate in-flight requests immediately, before React runs the effect.
+    suggestionRequestRef.current++;
+    setSuggestionTracks([]);
+    setSuggestionLoading(value.trim().length >= 2);
+    setActiveSuggestionIndex(-1);
+    setSuggestionsOpen(value.trim().length >= 2);
+    setQuery(value);
+  }, []);
+
+  // Search-as-you-type uses the same two existing catalogue endpoints and
+  // the same append/grouping behaviour as the full search. Only the latest
+  // query may update the dropdown; source result order is never re-sorted.
+  useEffect(() => {
+    const trimmed = query.trim();
+    const requestId = ++suggestionRequestRef.current;
+
+    if (!suggestionsOpen || trimmed.length < 2) {
+      setSuggestionTracks([]);
+      setSuggestionLoading(false);
+      setActiveSuggestionIndex(-1);
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      if (requestId !== suggestionRequestRef.current) return;
+      setSuggestionLoading(true);
+
+      const seenIds = new Set<string>();
+      let firstResultShown = false;
+
+      const appendTracks = (newTracks: Track[]) => {
+        if (requestId !== suggestionRequestRef.current) return;
+        const filtered = newTracks.filter((track: Track) => !seenIds.has(track.id));
+        filtered.forEach((track: Track) => {
+          seenIds.add(track.id);
+          track.altVersions?.forEach(alt => seenIds.add(alt.id));
+        });
+        if (filtered.length === 0) return;
+
+        setSuggestionTracks(prev => mergeResultRows(prev, filtered));
+        if (!firstResultShown) {
+          firstResultShown = true;
+          setSuggestionLoading(false);
+        }
+      };
+
+      await Promise.all([
+        supabase.functions.invoke('search-music', { body: { query: trimmed, tier: 'jiosaavn' } })
+          .then(({ data, error }) => {
+            if (requestId !== suggestionRequestRef.current) return;
+            if (error) {
+              console.warn('[Index] JioSaavn suggestions failed (non-fatal):', error);
+              return;
+            }
+            appendTracks(data?.tracks ?? []);
+          })
+          .catch(error => {
+            if (requestId === suggestionRequestRef.current)
+              console.warn('[Index] JioSaavn suggestions failed (non-fatal):', error);
+          }),
+
+        supabase.functions.invoke('search-music', { body: { query: trimmed, tier: 'gaana' } })
+          .then(({ data, error }) => {
+            if (requestId !== suggestionRequestRef.current) return;
+            if (error) {
+              console.warn('[Index] Gaana suggestions failed (non-fatal):', error);
+              return;
+            }
+            appendTracks(data?.tracks ?? []);
+          })
+          .catch(error => {
+            if (requestId === suggestionRequestRef.current)
+              console.warn('[Index] Gaana suggestions failed (non-fatal):', error);
+          }),
+      ]);
+
+      if (requestId === suggestionRequestRef.current) setSuggestionLoading(false);
+    }, 300);
+
+    return () => window.clearTimeout(timer);
+  }, [query, suggestionsOpen]);
+
   const handleSearch = useCallback(() => {
     searchWithQuery(query);
   }, [query, searchWithQuery]);
@@ -516,7 +619,7 @@ const Index = () => {
       onTranscript: (text, isFinal) => {
         // The box fills in while they speak, then searches once the engine
         // commits — no second tap to confirm what it already heard.
-        setQuery(text);
+        handleSearchInputChange(text);
         if (isFinal) {
           stopListening();
           searchWithQuery(text);
@@ -532,21 +635,45 @@ const Index = () => {
     if (!stop) return;
     stopListeningRef.current = stop;
     setListening(true);
-  }, [listening, stopListening, searchWithQuery, toast]);
+  }, [listening, stopListening, searchWithQuery, handleSearchInputChange, toast]);
 
   // Recognition holds the microphone, and the scoring mic must be the only
   // thing holding it when a song starts.
   useEffect(() => stopListening, [stopListening]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleSearch();
+    if (e.key === 'ArrowDown' && suggestionsOpen && suggestionTracks.length > 0) {
+      e.preventDefault();
+      setActiveSuggestionIndex(index => Math.min(index + 1, Math.min(suggestionTracks.length, 8) - 1));
+      return;
+    }
+    if (e.key === 'ArrowUp' && suggestionsOpen && suggestionTracks.length > 0) {
+      e.preventDefault();
+      setActiveSuggestionIndex(index => Math.max(index - 1, -1));
+      return;
+    }
+    if (e.key === 'Escape' && suggestionsOpen) {
+      e.preventDefault();
+      setSuggestionsOpen(false);
+      setActiveSuggestionIndex(-1);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const active = activeSuggestionIndex >= 0
+        ? suggestionTracks[activeSuggestionIndex]
+        : undefined;
+      if (suggestionsOpen && active) selectSuggestion(active);
+      else handleSearch();
+    }
   };
 
   // ── Track selection ─────────────────────────────────────────────────────────
   const handleSelectTrack = useCallback((track: Track, cachedSeparation?: { instrumentalUrl: string; vocalsUrl?: string; pitchUrl?: string; fromCache?: boolean }) => {
     // Record the click (row number counts result rows from 1; a pick from
     // "other versions" carries its row's number and isAlt).
-    const row = tracks.findIndex(t => t.id === track.id || t.altVersions?.some(a => a.id === track.id));
+    const rowsForSelection = suggestionTracks.length > 0 ? suggestionTracks : tracks;
+    const row = rowsForSelection.findIndex(t => t.id === track.id || t.altVersions?.some(a => a.id === track.id));
     startSongAttempt({
       id: track.id,
       title: track.title,
@@ -596,7 +723,16 @@ const Index = () => {
     }
 
     navigate(`/sing/${track.id}`);
-  }, [navigate, separateVocals, tracks, session?.access_token]);
+  }, [navigate, separateVocals, tracks, suggestionTracks, session?.access_token]);
+
+  const selectSuggestion = useCallback((track: Track) => {
+    suggestionRequestRef.current++;
+    lastSearchRef.current = query.trim();
+    setSuggestionsOpen(false);
+    setSuggestionTracks([]);
+    setActiveSuggestionIndex(-1);
+    handleSelectTrack(track);
+  }, [query, handleSelectTrack]);
 
   // Ready Most Played cards use the shared processed-audio cache directly.
   // Catalogue lookup remains the fallback if either cached stem is unavailable.
@@ -765,7 +901,19 @@ const Index = () => {
               type="text"
               placeholder="Search"
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={suggestionsOpen && query.trim().length >= 2}
+              aria-controls="song-search-suggestions"
+              aria-activedescendant={activeSuggestionIndex >= 0 ? `song-search-option-${activeSuggestionIndex}` : undefined}
+              onChange={e => handleSearchInputChange(e.target.value)}
+              onFocus={() => {
+                if (query.trim().length >= 2) {
+                  setSuggestionLoading(true);
+                  setSuggestionsOpen(true);
+                }
+              }}
+              onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 150)}
               onKeyDown={handleKeyDown}
               className={`pl-9 h-10 rounded-full bg-muted border-border text-sm ${voiceSupported ? 'pr-11' : ''}`}
             />
@@ -782,6 +930,38 @@ const Index = () => {
               >
                 <Mic className={`w-4 h-4 ${listening ? 'animate-pulse' : ''}`} />
               </button>
+            )}
+            {suggestionsOpen && query.trim().length >= 2 && (
+              <div
+                id="song-search-suggestions"
+                role="listbox"
+                aria-label="Song suggestions"
+                onMouseDown={e => e.preventDefault()}
+                className="absolute left-0 right-0 top-full z-50 mt-2 max-h-[min(65vh,28rem)] overflow-y-auto rounded-xl border border-border bg-popover p-1.5 shadow-xl"
+              >
+                {suggestionLoading && suggestionTracks.length === 0 && (
+                  <div className="flex items-center justify-center gap-2 px-3 py-4 text-xs text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Searching songs...
+                  </div>
+                )}
+                {suggestionTracks.slice(0, 8).map((track, index) => (
+                  <ResultButton
+                    key={track.id}
+                    track={track}
+                    compact
+                    asOption
+                    id={`song-search-option-${index}`}
+                    active={activeSuggestionIndex === index}
+                    onMouseEnter={() => setActiveSuggestionIndex(index)}
+                    onSelect={selectSuggestion}
+                  />
+                ))}
+                {!suggestionLoading && suggestionTracks.length === 0 && (
+                  <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                    No matching songs found.
+                  </p>
+                )}
+              </div>
             )}
           </div>
           <Button
