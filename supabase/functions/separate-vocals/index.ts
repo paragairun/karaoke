@@ -67,6 +67,9 @@
 //        the MP3s and a Supabase signed URL for pitch.json. If the media
 //        server is down or low on disk (GET /api/health), new songs go to
 //        Supabase as before and the next migration run moves them.
+// v9 — Modal authentication is read from the MODAL_API_KEY Edge Function secret;
+//      no Modal credential is embedded in the deployed function source.
+//      Previously exposed credentials must be rotated before rollout.
 // v8 — CURRENT: two fixes from production logs.
 //      - status: a finished job is checked against storage ONE MORE TIME
 //        before being called a failure. The first check (list files) runs
