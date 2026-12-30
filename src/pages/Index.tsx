@@ -512,7 +512,7 @@ const Index = () => {
     // Invalidate in-flight requests immediately, before React runs the effect.
     suggestionRequestRef.current++;
     setSuggestionTracks([]);
-    setSuggestionLoading(false);
+    setSuggestionLoading(value.trim().length >= 2);
     setActiveSuggestionIndex(-1);
     setSuggestionsOpen(value.trim().length >= 2);
     setQuery(value);
@@ -726,6 +726,7 @@ const Index = () => {
   }, [navigate, separateVocals, tracks, suggestionTracks, session?.access_token]);
 
   const selectSuggestion = useCallback((track: Track) => {
+    suggestionRequestRef.current++;
     lastSearchRef.current = query.trim();
     setSuggestionsOpen(false);
     setSuggestionTracks([]);
@@ -906,7 +907,12 @@ const Index = () => {
               aria-controls="song-search-suggestions"
               aria-activedescendant={activeSuggestionIndex >= 0 ? `song-search-option-${activeSuggestionIndex}` : undefined}
               onChange={e => handleSearchInputChange(e.target.value)}
-              onFocus={() => { if (query.trim().length >= 2) setSuggestionsOpen(true); }}
+              onFocus={() => {
+                if (query.trim().length >= 2) {
+                  setSuggestionLoading(true);
+                  setSuggestionsOpen(true);
+                }
+              }}
               onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 150)}
               onKeyDown={handleKeyDown}
               className={`pl-9 h-10 rounded-full bg-muted border-border text-sm ${voiceSupported ? 'pr-11' : ''}`}
