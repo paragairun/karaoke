@@ -82,20 +82,26 @@ export function detectDevice(ua: string = typeof navigator !== "undefined" ? nav
   return "desktop";
 }
 
-function post(body: unknown, beacon = false): void {
+function post(body: unknown, beacon = false): Promise<void> {
   try {
     const payload = JSON.stringify(body);
     if (beacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      if (navigator.sendBeacon(ENDPOINT, new Blob([payload], { type: "text/plain;charset=UTF-8" }))) return;
+      if (navigator.sendBeacon(ENDPOINT, new Blob([payload], { type: "text/plain;charset=UTF-8" }))) return Promise.resolve();
     }
-    void fetch(ENDPOINT, {
+    // Resolve only after the server has processed the request. Follow-up
+    // events must not overtake the initial click that creates their row.
+    return fetch(ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
       body: payload,
       keepalive: true,
-    }).catch(() => { /* tracking is best-effort */ });
-  } catch { /* never let tracking break the app */ }
+    }).then(() => undefined).catch(() => { /* tracking is best-effort */ });
+  } catch { return Promise.resolve(); /* never let tracking break the app */ }
 }
+
+// A search click creates the database row. Keep its request promise until it
+// completes so the Sing page cannot race a follow-up event ahead of the insert.
+const clickRequests = new Map<string, Promise<void>>();
 
 /** Records a click on a search result and remembers it for the Sing page. */
 export function startSongAttempt(
@@ -104,7 +110,7 @@ export function startSongAttempt(
 ): SongAttempt {
   const attempt: SongAttempt = { id: randomId(), trackId: track.id, clickedAt: Date.now() };
   try { sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify(attempt)); } catch { /* ignore */ }
-  post({
+  const clickRequest = post({
     id: attempt.id,
     visitorId: getVisitorId(),
     event: "click",
@@ -120,6 +126,10 @@ export function startSongAttempt(
       device: detectDevice(),
       token: info.accessToken ?? undefined,
     },
+  });
+  clickRequests.set(attempt.id, clickRequest);
+  void clickRequest.finally(() => {
+    if (clickRequests.get(attempt.id) === clickRequest) clickRequests.delete(attempt.id);
   });
   return attempt;
 }
@@ -142,5 +152,13 @@ export function sendAttemptEvent(
   opts: { beacon?: boolean } = {},
 ): void {
   if (!attempt) return;
-  post({ id: attempt.id, visitorId: getVisitorId(), event, data }, opts.beacon);
+  const send = () => post({ id: attempt.id, visitorId: getVisitorId(), event, data }, opts.beacon);
+  const clickRequest = clickRequests.get(attempt.id);
+  if (clickRequest) {
+    // Preserve per-attempt event order; sendBeacon is also deferred until
+    // the click insert has completed.
+    void clickRequest.then(send);
+  } else {
+    void send();
+  }
 }

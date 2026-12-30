@@ -51,18 +51,37 @@ describe('songAttempts', () => {
     expect(getSongAttempt(undefined)).toBeNull();
   });
 
-  it('events carry id + visitor id; nothing is sent without an attempt', () => {
+  it('follow-up events wait for the click row to be created', async () => {
+    let finishClick!: (value: Response) => void;
+    vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
+      sent.push({ url, init });
+      if (JSON.parse(String(init.body)).event === 'click') {
+        return new Promise<Response>(resolve => { finishClick = resolve; });
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }));
+    const a = startSongAttempt(track, {});
+    sendAttemptEvent(a, 'sing_page');
+    expect(sent).toHaveLength(1);
+    finishClick(new Response(null, { status: 204 }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(bodies().map(b => b.event)).toEqual(['click', 'sing_page']);
+  });
+
+  it('events carry id + visitor id; nothing is sent without an attempt', async () => {
     const a = startSongAttempt(track, {});
     sendAttemptEvent(a, 'feedback', { answer: 'no' });
     sendAttemptEvent(null, 'playing');
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(bodies().slice(1)).toEqual([{ id: a.id, visitorId: getVisitorId(), event: 'feedback', data: { answer: 'no' } }]);
   });
 
-  it('leaving uses sendBeacon when available', () => {
+  it('leaving uses sendBeacon when available', async () => {
     const beacon = vi.fn(() => true);
     vi.stubGlobal('navigator', { ...navigator, sendBeacon: beacon, userAgent: navigator.userAgent });
     const a = startSongAttempt(track, {});
     sendAttemptEvent(a, 'left', { stage: 'waiting' }, { beacon: true });
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(beacon).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(1);   // only the click went through fetch
     vi.unstubAllGlobals();
