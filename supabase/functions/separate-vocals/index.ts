@@ -97,10 +97,18 @@ const MODAL_URL_BACKGROUND = "https://ajparag--vocal-separator-v3-vocalseparator
 function modalAuthHeaders(): Record<string, string> {
   const tokenId = Deno.env.get("MODAL_TOKEN_ID")?.trim();
   const tokenSecret = Deno.env.get("MODAL_TOKEN_SECRET")?.trim();
+  const appApiKey = Deno.env.get("API_KEY")?.trim();
   if (!tokenId || !tokenSecret) {
     throw new Error("MODAL_TOKEN_ID and MODAL_TOKEN_SECRET secrets must both be configured");
   }
-  return { "Modal-Key": tokenId, "Modal-Secret": tokenSecret };
+  if (!appApiKey) {
+    throw new Error("API_KEY secret must be configured for Modal app authentication");
+  }
+  return {
+    "Modal-Key": tokenId,
+    "Modal-Secret": tokenSecret,
+    "x-api-key": appApiKey,
+  };
 }
 
 const STORAGE_BUCKET = "separated-audio";
