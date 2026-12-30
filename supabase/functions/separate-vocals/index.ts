@@ -92,12 +92,15 @@ const corsHeaders = {
 // first real call; no need to proactively ping it.
 const MODAL_URL_FAST = "https://ajparag--vocal-separator-v3-vocalseparatorfast-ui.modal.run";
 const MODAL_URL_BACKGROUND = "https://ajparag--vocal-separator-v3-vocalseparatorbackground-ui.modal.run";
-// Modal credentials are configured only as the Supabase Edge Function secret.
-// Rotate the previously exposed key in Modal before setting this secret.
+// Modal Web Endpoints authenticate with a workspace Proxy Token pair.
+// Keep both values in Supabase Edge Function secrets; never expose them to clients.
 function modalAuthHeaders(): Record<string, string> {
-  const key = Deno.env.get("MODAL_API_KEY")?.trim();
-  if (!key) throw new Error("MODAL_API_KEY secret is not configured");
-  return { "x-api-key": key };
+  const tokenId = Deno.env.get("MODAL_TOKEN_ID")?.trim();
+  const tokenSecret = Deno.env.get("MODAL_TOKEN_SECRET")?.trim();
+  if (!tokenId || !tokenSecret) {
+    throw new Error("MODAL_TOKEN_ID and MODAL_TOKEN_SECRET secrets must both be configured");
+  }
+  return { "Modal-Key": tokenId, "Modal-Secret": tokenSecret };
 }
 
 const STORAGE_BUCKET = "separated-audio";
