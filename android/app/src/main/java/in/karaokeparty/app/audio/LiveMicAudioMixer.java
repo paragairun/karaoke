@@ -5,33 +5,43 @@ import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Bounded single-producer/single-consumer microphone PCM queue.
+ * Diagnostic no-drop SPSC microphone PCM queue.
  *
- * AudioRecord is the only producer. The instrumental ExoPlayer audio
- * processor is the only consumer. Each side publishes one sequence update
- * per block, never per sample. Neither real-time thread waits for the other.
+ * AudioRecord is the sole producer and the instrumental ExoPlayer processor is
+ * the sole consumer. Each capture block is copied into an unbounded linked
+ * block queue. The producer never waits for playback and never evicts or drops
+ * queued microphone samples. If playback falls behind, vocal latency grows;
+ * this is intentional for the temporary Live PA diagnostic experiment.
  */
 public final class LiveMicAudioMixer {
     private static final int MIX_RATE = 48000;
-    private static final int CAPACITY = 4800; // 100 ms at 48 kHz
-    private static final float[] ring = new float[CAPACITY];
 
-    private static final AtomicLong readSequence = new AtomicLong();
-    private static final AtomicLong writeSequence = new AtomicLong();
+    private static final class AudioBlock {
+        final float[] samples;
+        volatile AudioBlock next;
+        AudioBlock(float[] samples) { this.samples = samples; }
+    }
+
+    // SPSC linked queue. queueTail is producer-owned; queueHead is consumer-owned.
+    private static AudioBlock queueHead = new AudioBlock(new float[0]);
+    private static AudioBlock queueTail = queueHead;
+    private static final AtomicLong queuedSamples = new AtomicLong();
     private static final AtomicLong droppedSamples = new AtomicLong();
     private static final AtomicLong mixedSamples = new AtomicLong();
     private static final AtomicLong underrunSamples = new AtomicLong();
+
+    // Consumer-owned current block and interpolation state.
+    private static AudioBlock consumerBlock;
+    private static int consumerOffset;
+    private static double readFraction;
+    private static double filteredBufferedSamples = MIX_RATE * 0.030d;
+    private static double clockCorrection;
+    private static float micEnvelope = 1.0f;
 
     // Producer-owned state for the 16 kHz compatibility fallback.
     private static float previousInput;
     private static boolean hasPreviousInput;
     private static volatile boolean producerResetRequested;
-
-    // Consumer-owned interpolation and asynchronous clock-servo state.
-    private static double readFraction;
-    private static double filteredBufferedSamples = MIX_RATE * 0.030d;
-    private static double clockCorrection;
-    private static float micEnvelope = 1.0f;
 
     private static volatile boolean enabled;
     private static volatile boolean discardRequested;
@@ -70,9 +80,9 @@ public final class LiveMicAudioMixer {
 
     public static float getMusicVolume() { return musicVolume; }
 
+    /** Current queued vocal samples, including the partially consumed block. */
     public static int bufferedSamples() {
-        long buffered = writeSequence.get() - readSequence.get();
-        return (int) Math.max(0L, Math.min(CAPACITY, buffered));
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0L, queuedSamples.get()));
     }
 
     public static long droppedSamples() { return droppedSamples.get(); }
@@ -118,9 +128,8 @@ public final class LiveMicAudioMixer {
     }
 
     /**
-     * Capture-thread block write. It snapshots the consumer cursor once,
-     * writes as much of this block as fits, then publishes once. A full queue
-     * drops the tail of the incoming block; it never evicts unread audio.
+     * Capture-thread write. Every supported-rate sample is copied and enqueued.
+     * There is no fixed capacity, eviction, or wait for the playback consumer.
      */
     public static void offer(short[] pcm, int count, int sourceRate) {
         if (!enabled || pcm == null || count <= 0) return;
@@ -131,71 +140,95 @@ public final class LiveMicAudioMixer {
             producerResetRequested = false;
         }
 
-        if (sourceRate != MIX_RATE && sourceRate != 16000) {
-            droppedSamples.addAndGet(count);
-            return;
-        }
-
-        final long write = writeSequence.get();
-        final long read = readSequence.get();
-        final int free = (int) Math.max(0L, Math.min(CAPACITY, CAPACITY - (write - read)));
-        if (free == 0) {
-            droppedSamples.addAndGet(sourceRate == 16000 ? (long) count * 3L : count);
-            if (sourceRate == 16000) {
-                previousInput = pcm[count - 1] / 32768f;
-                hasPreviousInput = true;
-            }
-            return;
-        }
-
-        int written = 0;
         if (sourceRate == MIX_RATE) {
-            final int accepted = Math.min(count, free);
-            for (int i = 0; i < accepted; i++) {
-                ring[(int) ((write + written) % CAPACITY)] = pcm[i] / 32768f;
-                written++;
-            }
+            final float[] converted = new float[count];
+            for (int i = 0; i < count; i++) converted[i] = pcm[i] / 32768f;
+            enqueue(converted);
             previousInput = pcm[count - 1] / 32768f;
             hasPreviousInput = true;
-            droppedSamples.addAndGet(count - accepted);
-        } else {
+            return;
+        }
+
+        if (sourceRate == 16000) {
+            final float[] converted = new float[count * 3];
+            int written = 0;
             for (int i = 0; i < count; i++) {
                 final float current = pcm[i] / 32768f;
                 if (!hasPreviousInput) {
-                    for (int phase = 0; phase < 3; phase++) {
-                        if (written < free) {
-                            ring[(int) ((write + written) % CAPACITY)] = current;
-                            written++;
-                        }
-                    }
+                    converted[written++] = current;
+                    converted[written++] = current;
+                    converted[written++] = current;
                     hasPreviousInput = true;
                 } else {
                     final float delta = current - previousInput;
-                    final float first = previousInput + delta / 3f;
-                    final float second = previousInput + (2f * delta) / 3f;
-                    if (written < free) {
-                        ring[(int) ((write + written) % CAPACITY)] = first;
-                        written++;
-                    }
-                    if (written < free) {
-                        ring[(int) ((write + written) % CAPACITY)] = second;
-                        written++;
-                    }
-                    if (written < free) {
-                        ring[(int) ((write + written) % CAPACITY)] = current;
-                        written++;
-                    }
+                    converted[written++] = previousInput + delta / 3f;
+                    converted[written++] = previousInput + (2f * delta) / 3f;
+                    converted[written++] = current;
                 }
                 previousInput = current;
             }
-            droppedSamples.addAndGet((long) count * 3L - written);
+            enqueue(converted);
+            return;
         }
 
-        // Publish all samples written in this capture block together.
-        if (written > 0) writeSequence.lazySet(write + written);
+        // The capture plugin currently accepts only 48 kHz and 16 kHz. Keep
+        // unsupported formats visible in the drop counter rather than silently
+        // misinterpreting their sample rate.
+        droppedSamples.addAndGet(count);
     }
 
-    /** Mixes 16-bit PCM. Sequence counters are read/published once per block. */
+    /** Publish one complete converted capture block. Producer never waits. */
+    private static void enqueue(float[] samples) {
+        if (samples.length == 0) return;
+        final AudioBlock block = new AudioBlock(samples);
+        queueTail.next = block;
+        queueTail = block;
+        queuedSamples.addAndGet(samples.length);
+    }
+
+    private static boolean ensureConsumerSample() {
+        if (consumerBlock != null && consumerOffset < consumerBlock.samples.length) return true;
+        final AudioBlock next = queueHead.next;
+        if (next == null) {
+            consumerBlock = null;
+            consumerOffset = 0;
+            return false;
+        }
+        queueHead = next;
+        consumerBlock = next;
+        consumerOffset = 0;
+        return true;
+    }
+
+    private static float nextSample(double step) {
+        if (!ensureConsumerSample()) return 0f;
+
+        final float first = consumerBlock.samples[consumerOffset];
+        final AudioBlock followingBlock = consumerBlock.next;
+        final float second;
+        if (consumerOffset + 1 < consumerBlock.samples.length) {
+            second = consumerBlock.samples[consumerOffset + 1];
+        } else if (followingBlock != null && followingBlock.samples.length > 0) {
+            second = followingBlock.samples[0];
+        } else {
+            second = first;
+        }
+
+        final float value = first + (second - first) * (float) readFraction;
+        readFraction += step;
+        final int advance = (int) readFraction;
+        if (advance > 0) {
+            readFraction -= advance;
+            for (int i = 0; i < advance; i++) {
+                if (!ensureConsumerSample()) break;
+                consumerOffset++;
+                queuedSamples.decrementAndGet();
+            }
+        }
+        return value;
+    }
+
+    /** Mixes 16-bit PCM. */
     public static void mix(ByteBuffer input, ByteBuffer output, int channels, int outputRate) {
         input.order(ByteOrder.LITTLE_ENDIAN);
         output.order(ByteOrder.LITTLE_ENDIAN);
@@ -205,31 +238,24 @@ public final class LiveMicAudioMixer {
         final float musicGain = musicVolume;
 
         discardPendingSamplesIfRequested();
-        long cursor = readSequence.get();
-        final long publishedWrite = writeSequence.get();
-        final long bufferedAtBlockStart = Math.max(0L, publishedWrite - cursor);
-        final double step = updateMicClockStep(bufferedAtBlockStart, outputRate);
+        final double step = updateMicClockStep(queuedSamples.get(), outputRate);
         long underruns = 0;
 
         for (int frame = 0; frame < frames; frame++) {
-            final boolean micAvailable = cursor < publishedWrite;
-            final float sample = mixMic ? nextSample(cursor, publishedWrite, step) : 0f;
+            final boolean micAvailable = mixMic && ensureConsumerSample();
+            final float sample = mixMic ? nextSample(step) : 0f;
             if (mixMic) {
                 micEnvelope = approach(micEnvelope, micAvailable ? 1.0f : 0.0f, 1.0f / 240.0f);
                 if (!micAvailable) underruns++;
             }
             final float mic = sample * micGain * micEnvelope;
-            // nextSample advances the consumer cursor through this holder.
-            // See the block-local cursor implementation below.
             for (int channel = 0; channel < channels; channel++) {
                 final int music = Math.round(input.getShort() * musicGain);
                 final int mixed = Math.round(music + mic * 32767f);
                 output.putShort((short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, mixed)));
             }
-            cursor = consumerCursor;
         }
 
-        if (mixMic) readSequence.lazySet(cursor);
         if (underruns > 0) underrunSamples.addAndGet(underruns);
         mixedSamples.addAndGet(frames);
     }
@@ -244,15 +270,12 @@ public final class LiveMicAudioMixer {
         final float musicGain = musicVolume;
 
         discardPendingSamplesIfRequested();
-        long cursor = readSequence.get();
-        final long publishedWrite = writeSequence.get();
-        final long bufferedAtBlockStart = Math.max(0L, publishedWrite - cursor);
-        final double step = updateMicClockStep(bufferedAtBlockStart, outputRate);
+        final double step = updateMicClockStep(queuedSamples.get(), outputRate);
         long underruns = 0;
 
         for (int frame = 0; frame < frames; frame++) {
-            final boolean micAvailable = cursor < publishedWrite;
-            final float sample = mixMic ? nextSample(cursor, publishedWrite, step) : 0f;
+            final boolean micAvailable = mixMic && ensureConsumerSample();
+            final float sample = mixMic ? nextSample(step) : 0f;
             if (mixMic) {
                 micEnvelope = approach(micEnvelope, micAvailable ? 1.0f : 0.0f, 1.0f / 240.0f);
                 if (!micAvailable) underruns++;
@@ -262,49 +285,16 @@ public final class LiveMicAudioMixer {
                 final float music = input.getFloat() * musicGain;
                 output.putFloat(Math.max(-1f, Math.min(1f, music + mic)));
             }
-            cursor = consumerCursor;
         }
 
-        if (mixMic) readSequence.lazySet(cursor);
         if (underruns > 0) underrunSamples.addAndGet(underruns);
         mixedSamples.addAndGet(frames);
     }
 
-    // Consumer-thread-only scratch cursor. readFraction is declared with the other consumer state.
-    private static long consumerCursor;
-
-    private static float nextSample(long cursor, long publishedWrite, double step) {
-        // Never throw away fractional phase at a capture-block boundary or
-        // during an underrun. The next capture block continues at this exact
-        // position, preventing a repeated phase reset/click in the vocal.
-        if (cursor >= publishedWrite) {
-            consumerCursor = cursor;
-            return 0f;
-        }
-
-        final long available = publishedWrite - cursor;
-        final float first = ring[(int) (cursor % CAPACITY)];
-        final float second = available > 1
-                ? ring[(int) ((cursor + 1) % CAPACITY)] : first;
-        final float value = first + (second - first) * (float) readFraction;
-
-        readFraction += step;
-        final long advance = (long) readFraction;
-        if (advance > 0) {
-            readFraction -= advance;
-            consumerCursor = Math.min(publishedWrite, cursor + advance);
-        } else {
-            consumerCursor = cursor;
-        }
-        return value;
-    }
-
     /**
      * A slow, bounded occupancy servo adjusts only the microphone read rate.
-     * The instrumental/ExoPlayer clock remains the master clock. Filtering the
-     * measured queue depth prevents block-to-block rate jumps from becoming
-     * audible pitch modulation; the small proportional correction compensates
-     * capture/playback clock drift while holding a 30 ms mic target.
+     * The instrumental/ExoPlayer clock remains the master clock. During this
+     * diagnostic run, any accumulated queue is retained rather than discarded.
      */
     private static double updateMicClockStep(long buffered, int outputRate) {
         final double target = MIX_RATE * 0.030d;
@@ -321,10 +311,14 @@ public final class LiveMicAudioMixer {
         return Math.max(target, value - amount);
     }
 
-    /** Consumer-only discard; control and producer threads never mutate readSequence. */
+    /** Consumer-only discard when Live PA is switched off or capture stops. */
     private static void discardPendingSamplesIfRequested() {
         if (discardRequested) {
-            readSequence.lazySet(writeSequence.get());
+            while (queueHead.next != null) queueHead = queueHead.next;
+            queueTail = queueHead;
+            consumerBlock = null;
+            consumerOffset = 0;
+            queuedSamples.set(0);
             readFraction = 0;
             filteredBufferedSamples = MIX_RATE * 0.030d;
             clockCorrection = 0d;
@@ -335,10 +329,12 @@ public final class LiveMicAudioMixer {
 
     /** Test-only reset; call only after producer and consumer threads have stopped. */
     private static void clearBuffer() {
-        long write = writeSequence.get();
-        readSequence.set(write);
+        queueHead = new AudioBlock(new float[0]);
+        queueTail = queueHead;
+        consumerBlock = null;
+        consumerOffset = 0;
+        queuedSamples.set(0);
         readFraction = 0;
-        consumerCursor = write;
         filteredBufferedSamples = MIX_RATE * 0.030d;
         clockCorrection = 0d;
         micEnvelope = 1.0f;
@@ -352,8 +348,6 @@ public final class LiveMicAudioMixer {
         volume = 1.0f;
         musicVolume = 0.45f;
         discardRequested = false;
-        writeSequence.set(0);
-        readSequence.set(0);
         clearBuffer();
         resetPerformanceStats();
     }
