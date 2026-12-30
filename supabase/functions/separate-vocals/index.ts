@@ -67,9 +67,6 @@
 //        the MP3s and a Supabase signed URL for pitch.json. If the media
 //        server is down or low on disk (GET /api/health), new songs go to
 //        Supabase as before and the next migration run moves them.
-// v9 — Modal authentication is read from the MODAL_API_KEY Edge Function secret;
-//      no Modal credential is embedded in the deployed function source.
-//      Previously exposed credentials must be rotated before rollout.
 // v8 — CURRENT: two fixes from production logs.
 //      - status: a finished job is checked against storage ONE MORE TIME
 //        before being called a failure. The first check (list files) runs
@@ -95,7 +92,13 @@ const corsHeaders = {
 // first real call; no need to proactively ping it.
 const MODAL_URL_FAST = "https://ajparag--vocal-separator-v3-vocalseparatorfast-ui.modal.run";
 const MODAL_URL_BACKGROUND = "https://ajparag--vocal-separator-v3-vocalseparatorbackground-ui.modal.run";
-const MODAL_API_KEY = "pa_audio_vWyst7ii" + "pdutgJL5n2zksWxWhZNJRY32";
+// Modal credentials are configured only as the Supabase Edge Function secret.
+// Rotate the previously exposed key in Modal before setting this secret.
+function modalAuthHeaders(): Record<string, string> {
+  const key = Deno.env.get("MODAL_API_KEY")?.trim();
+  if (!key) throw new Error("MODAL_API_KEY secret is not configured");
+  return { "x-api-key": key };
+}
 
 const STORAGE_BUCKET = "separated-audio";
 
@@ -329,7 +332,7 @@ async function backfillPitch(admin: ReturnType<typeof createClient>, trackId: st
   try {
     const resp = await fetch(`${MODAL_URL_BACKGROUND}/pitch-by-url`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-api-key": MODAL_API_KEY },
+      headers: { "Content-Type": "application/json", ...modalAuthHeaders() },
       body: JSON.stringify({ audio_url: vocalsUrl }),
       signal: AbortSignal.timeout(180000),
     });
@@ -428,7 +431,7 @@ async function callModal(
 
   const resp = await fetch(`${modalBase}/separate-by-url`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-api-key": MODAL_API_KEY },
+    headers: { "Content-Type": "application/json", ...modalAuthHeaders() },
     body: JSON.stringify({ audio_url: audioUrl }),
     signal: AbortSignal.timeout(120000), // 2 min — separation itself takes ~20-50s
   });
@@ -453,12 +456,12 @@ async function callModal(
   // Modal's response paths are relative to Modal's own domain — fetch the
   // actual file bytes from there so we can re-upload to Supabase Storage.
   const [instResp, vocResp, pitchResp] = await Promise.all([
-    fetch(`${modalBase}${instPath}`, { headers: { "x-api-key": MODAL_API_KEY } }),
+    fetch(`${modalBase}${instPath}`, { headers: { ...modalAuthHeaders() } }),
     vocPath
-      ? fetch(`${modalBase}${vocPath}`, { headers: { "x-api-key": MODAL_API_KEY } })
+      ? fetch(`${modalBase}${vocPath}`, { headers: { ...modalAuthHeaders() } })
       : Promise.resolve(null),
     pitchPath
-      ? fetch(`${modalBase}${pitchPath}`, { headers: { "x-api-key": MODAL_API_KEY } }).catch(() => null)
+      ? fetch(`${modalBase}${pitchPath}`, { headers: { ...modalAuthHeaders() } }).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -551,7 +554,7 @@ async function startOrJoinJob(
       const modalBase = tier === "background" ? MODAL_URL_BACKGROUND : MODAL_URL_FAST;
       const resp = await fetch(`${modalBase}/jobs`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-api-key": MODAL_API_KEY },
+        headers: { "Content-Type": "application/json", ...modalAuthHeaders() },
         body: JSON.stringify({ audio_url: audioUrl, uploads, apikey: Deno.env.get("SUPABASE_ANON_KEY") ?? null }),
         signal: AbortSignal.timeout(90000),   // covers a Modal cold start; the job itself runs in the background
       });
@@ -572,7 +575,7 @@ async function startOrJoinJob(
 async function modalJobState(job: JobMarker): Promise<{ state: string; error?: string }> {
   const modalBase = job.tier === "background" ? MODAL_URL_BACKGROUND : MODAL_URL_FAST;
   const resp = await fetch(`${modalBase}/jobs/${job.callId}`, {
-    headers: { "x-api-key": MODAL_API_KEY },
+    headers: { ...modalAuthHeaders() },
     signal: AbortSignal.timeout(30000),
   });
   if (!resp.ok) return { state: "unknown", error: `Modal status ${resp.status}` };
@@ -669,7 +672,7 @@ export async function handler(req: Request) {
       try {
         const resp = await fetch(`${MODAL_URL_FAST}/`, {
           signal: AbortSignal.timeout(45000),
-          headers: { "x-api-key": MODAL_API_KEY },
+          headers: { ...modalAuthHeaders() },
         });
         console.log("[separate-vocals] Warmup status:", resp.status);
         return json({ ready: resp.ok });
